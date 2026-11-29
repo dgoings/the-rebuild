@@ -101,6 +101,14 @@ Clicking any player row or pick chip forks the shown deal into a custom trade (y
 - The trade board template is split into shared sources in `rebuild/templates/`: `board.css`, `board_body.html`, `board.js` (reads its data from `window.__BOARD_DATA__`) and `board_weights.js`, with `trade_board.html` as the shell. `board.render` inlines them into one self-contained file; the website loads the same four files.
 - The weights logic lives in `rebuild/templates/board_weights.js`, inlined into the board at render time and tested with `node --test tests/board_weights.test.js` (newer Node versions do not accept a bare folder) and `py -3 -m unittest discover tests`.
 
+## Player market
+
+The hosted board's *Player market* view (`rebuild/market.py`; the scan loop in `web/src/report/market.ts`). The CLI board has no such view.
+
+**Scan.** Python plans it one step at a time (`market.scan_step`) and the browser fetches what each step names. Discovery works level by level from the owner's league: its managers' leagues this season, then the managers of the leagues it kept (of the others when a level keeps none), until 150 leagues are found. Scope *format* keeps NFL leagues in the owner's format family (`league.same_family`); scope *all* keeps dynasty leagues of every other format. Leagues that are playing, finished, pre-draft or drafting count, so the market works off-season. Each kept league is followed back through `previous_league_id` while its season is within the window (2 years, or 5 after *Scan older trades*), and each league-season's 18 transaction weeks are reduced to its completed trades with no names (`market.reduce_season`). The browser keeps the reduced seasons for good once complete (30 minutes within the same NFL week otherwise) and the list of leagues for 7 days. It sends at most 900 Sleeper requests a minute, one scan at a time, and a report always goes ahead of a scan.
+
+**Price.** For every trade in the window that brought the player to a side, both sides are priced with the DynastyProcess snapshot of that week in that league's own column (Superflex or 1QB); picks at the mid slot. The side's ratio is what it gave over what it got (in a trade of three or more teams, what left that side), shared by every piece it got. Trades with FAAB on that side, before the feed or without pick rows when picks moved, or where the player was worth under 500 that week are skipped. The ratios are combined as a median weighted by recency (a trade's weight halves every 120 days), and *fetches this week* is today's value in the owner's format times that median. Under 5 trades the view says it is a rough read and offers the wider scans. Other leagues are shown by format only.
+
 ## What it does not do
 
 - It does not model your league's trade market; values are one public market and the ladder is where to open.
