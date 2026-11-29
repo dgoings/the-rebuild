@@ -92,7 +92,8 @@ export type MarketState = MarketProgress & { done: boolean };
 const FAILED: MarketProgress = { found: 0, target: 0, seasonsDone: 0, seasonsTotal: 0, phase: "failed" };
 
 /** The bridge for one league. Scans run one at a time, in the order asked; each holds Sleeper to the scan's own rate,
- * so two at once would double it. */
+ * so two at once would double it. A scan of all leagues runs the format scan at the same window first (it is quick
+ * when that one is already stored). */
 export function marketBridge(engine: EngineClient, leagueId: string): MarketBridge {
   let state: MarketState | null = null;
   const listeners: Array<(p: MarketState) => void> = [];
@@ -104,8 +105,10 @@ export function marketBridge(engine: EngineClient, leagueId: string): MarketBrid
   return {
     player: (playerId, scope, years) => engine.marketPlayer({ leagueId, playerId, scope, years }),
     scan(scope, years) {
+      // An all-leagues result also reads the format leagues, so their seasons must exist at the same window first.
+      const one = (sc: MarketScope) => engine.marketScan({ leagueId, scope: sc, years }, (p) => emit({ ...p, done: false }));
       const run = queue.then(() =>
-        engine.marketScan({ leagueId, scope, years }, (p) => emit({ ...p, done: false })).then(
+        (scope === "all" ? one("format").then(() => one("all")) : one(scope)).then(
           (p) => (emit({ ...p, done: true }), p),
           (e: unknown) => {
             emit({ ...(state ?? FAILED), phase: "failed", done: true });

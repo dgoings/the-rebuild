@@ -151,6 +151,18 @@ describe("runMarketScan", () => {
     expect(got).toEqual([undefined]);
   });
 
+  it("forgets discovery responses once the pool is stored", async () => {
+    const got: unknown[] = [];
+    const { engine } = fakeEngine([
+      ask("user/U1/leagues/nfl/2026", "league/L2/users", "league/L2"),
+      () => ({ missing: [], done: false, progress, reduced: {}, store: { "market/pool/format": { lids: ["L2"] } } }),
+      (lookup) => (got.push(lookup("user/U1/leagues/nfl/2026"), lookup("league/L2/users"), lookup("league/L2")), finish()(lookup)),
+    ]);
+    const { fetch } = fakeFetch({ [`${SLEEPER}state/nfl`]: STATE, [`${SLEEPER}user/U1/leagues/nfl/2026`]: "[]", [`${SLEEPER}league/L2/users`]: "[]", [`${SLEEPER}league/L2`]: "{}" });
+    await runMarketScan({ leagueId: "L1", scope: "format", years: 2 }, deps(engine, fetch), () => {});
+    expect(got).toEqual([undefined, undefined, "{}"]);
+  });
+
   it("gate pauses between rounds", async () => {
     let release!: () => void;
     let gated = 0;
@@ -194,6 +206,22 @@ describe("marketPlayer", () => {
                         partial: true, leagues: 3, rows: result.rows });
     // a two-year lookup reads the five-year season list when that is all there is
     expect(asked).toEqual(["player,pos\nPlayer Bix,RB\n", '{"lids":["L2"],"own":[],"complete":false}', "null", "{}", '{"league_id":"L1"}']);
+  });
+
+  it("keeps asking while each round names new keys", async () => {
+    let round = 0;
+    const { engine } = fakeEngine([], (lookup) => {
+      if (round < 12 && lookup(`market/season/L${round}`) !== undefined) round++;
+      return round < 12 ? { missing: [`market/season/L${round}`] } : { ok: true, result };
+    });
+    const r = await marketPlayer({ leagueId: "L1", playerId: "1001", scope: "format", years: 2 }, deps(engine, fakeFetch(pages).fetch));
+    expect(r.n).toBe(1);
+  });
+
+  it("stops when a round asks for nothing new", async () => {
+    const { engine } = fakeEngine([], () => ({ missing: ["market/season/L1"] }));
+    await expect(marketPlayer({ leagueId: "L1", playerId: "1001", scope: "format", years: 2 }, deps(engine, fakeFetch(pages).fetch)))
+      .rejects.toThrow("The player lookup did not finish.");
   });
 
   it("a failed lookup throws its message", async () => {

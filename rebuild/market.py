@@ -178,6 +178,8 @@ def price_player(seasons, own_lids, pdb, values_now, index, snapshots, pid, now,
 # under market/ are the browser's own store: market/pool/<scope> (the leagues discovery found), market/seasons/<scope>
 # (every in-window league-season of the scan), market/season/<lid> (one reduced league-season).
 MAX_KEYS = 400             # keys one step asks for at most
+MAX_DISCOVERY_USERS = 1500 # managers whose league lists discovery reads at most: it keeps what it found by then
+OUT_OF_SCOPE_USERS = 200   # discovery follows leagues outside the scope only while it has read fewer managers than this
 STATUSES = ("in_season", "complete", "pre_draft", "drafting")
 _MISSING = object()
 
@@ -225,14 +227,17 @@ def in_scope(own_fmt, lg, scope):
 def _discover(keys, league_id, own_fmt, scope, season_now):
     """The leagues of the pool in the order found, or None while responses are still missing. Level by level from the
     owner's league: its managers' leagues, then the managers of the leagues in scope (of the others when a level
-    finds none in scope), until TARGET_LEAGUES are found or nobody is left."""
+    finds none in scope, while few managers have been read), until TARGET_LEAGUES are found, MAX_DISCOVERY_USERS
+    managers have been read, or nobody is left."""
     users = keys.get(f"league/{league_id}/users")
     if users is _MISSING:
         return None
     seen_users = {u.get("user_id") for u in users or []}
     frontier = [u.get("user_id") for u in users or [] if u.get("user_id")]
-    seen_leagues, matched = {league_id}, []
-    while frontier and len(matched) < TARGET_LEAGUES:
+    seen_leagues, matched, read = {league_id}, [], 0
+    while frontier and len(matched) < TARGET_LEAGUES and read < MAX_DISCOVERY_USERS:
+        frontier = frontier[:MAX_DISCOVERY_USERS - read]
+        read += len(frontier)
         lists = [keys.get(f"user/{uid}/leagues/nfl/{season_now}") for uid in frontier]
         if any(x is _MISSING for x in lists):
             return None
@@ -249,9 +254,10 @@ def _discover(keys, league_id, own_fmt, scope, season_now):
                     found_in.append(lid)
                 elif isinstance(lg, dict) and lg.get("sport") == "nfl":
                     found_out.append(lid)
-        if len(matched) >= TARGET_LEAGUES:
+        if len(matched) >= TARGET_LEAGUES or read >= MAX_DISCOVERY_USERS:
             break
-        members = [keys.get(f"league/{lid}/users") for lid in (found_in or found_out)]
+        follow = found_in or (found_out if read < OUT_OF_SCOPE_USERS else [])
+        members = [keys.get(f"league/{lid}/users") for lid in follow]
         if any(x is _MISSING for x in members):
             return None
         frontier = []

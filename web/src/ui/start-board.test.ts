@@ -203,7 +203,7 @@ describe("startBoard", () => {
     const second = bridge.scan("all", 2);
     expect(worker.posted.filter((r) => r.type === "market-scan")).toHaveLength(1);
     await second;
-    expect(worker.posted.filter((r) => r.type === "market-scan").map((r) => (r as { scope: string }).scope)).toEqual(["format", "all"]);
+    expect(worker.posted.filter((r) => r.type === "market-scan").map((r) => (r as { scope: string }).scope)).toEqual(["format", "format", "all"]);
   });
 
   it("a failed background scan shows as failed, not as an error page", async () => {

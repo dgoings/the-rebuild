@@ -183,6 +183,12 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(len(asked), len(set(asked)))
         self.assertEqual(json.loads(answered["market/season/L2"])["trades"], [])
 
+    def test_discovery_has_a_budget(self):
+        with mock.patch.object(market, "MAX_DISCOVERY_USERS", 2):
+            _, asked, answered, _ = self.scan()
+        self.assertNotIn(f"user/U3/leagues/nfl/{mf.WORLD_SEASON}", asked)
+        self.assertEqual(json.loads(answered["market/pool/format"])["lids"], ["L2", "L5"])
+
     def test_cached_pool_skips_discovery(self):
         texts = mf.world()
         texts["market/pool/format"] = json.dumps({"lids": ["L2"], "built": "2026-11-20"})

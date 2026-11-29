@@ -129,6 +129,9 @@ export async function runMarketScan(
       await store.set(storeKey(key, req.leagueId, req.years), { text, stored: now.toISOString() });
       texts.set(key, text);
     }
+    // With the pool stored, discovery's responses are never read again: let them go.
+    if (Object.keys(step.store).some((k) => k.startsWith("market/pool/")))
+      for (const k of [...texts.keys()]) if (k.startsWith("user/") || /^league\/[^/]+\/users$/.test(k)) texts.delete(k);
     const progress = toProgress(step.progress);
     onProgress(progress);
     if (step.done) return progress;
@@ -164,14 +167,17 @@ export async function marketPlayer(req: MarketPlayerRequest, deps: Deps): Promis
   texts.set("snapshot_index", index);
   const lookup: Lookup = (key) => texts.get(key);
 
-  for (let round = 0; round < 8; round++) {
+  // Each round resolves what Python still lacks; a round that names nothing new would never finish.
+  for (;;) {
     const reply = engine.marketPlayer(lookup, { ...req, now: now.toISOString() });
     if (!("missing" in reply)) {
       if (reply.ok) return toResult(reply.result);
       throw new Error(reply.message);
     }
+    const fresh = reply.missing.filter((key) => !texts.has(key));
+    if (!fresh.length) break;
     await Promise.all(
-      reply.missing.map(async (key) => {
+      fresh.map(async (key) => {
         let text: string;
         if (key.startsWith("market/")) text = await fromStore(store, key, req, now, null);
         else if (key.startsWith("snapshot/")) text = await orNull(snapshotCsv(deps.fetch, store, key.slice("snapshot/".length)));
