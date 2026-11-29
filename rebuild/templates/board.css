@@ -326,7 +326,10 @@ h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;letter-spacing:.0
 [hidden]{display:none !important}
 @media (prefers-reduced-motion:no-preference){.row,.chip{transition:box-shadow .15s,background .15s}}
 /* Player market (hosted site only) */
-#market .ctl input{min-width:min(100%,300px);font:inherit;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+/* the label takes the row's room (300px to start, at most 440px) and the input fills it, so the progress line sits beside or below it, never under it */
+#market .ctl label{flex:1 1 300px;max-width:440px}
+#market .ctl input{flex:1 1 auto;width:100%;min-width:0;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px 9px;font:500 16px var(--body)}
+@media (min-width:720px){#market .ctl input{padding:6px 9px;font-size:13px}}
 #market .ctl input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .mkt-head{margin-top:14px}
 .mkt-head h3{font:700 20px var(--display);text-transform:uppercase}.mkt-head h3 small{color:var(--muted);font-size:13px;margin-left:6px}
