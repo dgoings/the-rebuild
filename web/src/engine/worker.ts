@@ -1,6 +1,7 @@
 // The engine worker: runs reports with the real network, the IndexedDB store and Pyodide, loaded once.
 import { openStore } from "../data/store";
-import { runReport } from "../report/run";
+import { marketPlayer, runMarketScan } from "../report/market";
+import { runReport, type Deps } from "../report/run";
 import { createHandler } from "./protocol";
 import { loadEngine, PYODIDE_VERSION, type Engine } from "./python";
 
@@ -25,13 +26,12 @@ function engine(): Promise<Engine> {
 
 const store = openStore();
 
-const handle = createHandler(async (req, onProgress) =>
-  runReport(
-    req,
-    { fetch: (input, init) => fetch(input, init), store: await store, engine, now: () => new Date() },
-    onProgress,
-  ),
-);
+const deps = async (): Promise<Deps> => ({ fetch: (input, init) => fetch(input, init), store: await store, engine, now: () => new Date() });
+
+const handle = createHandler(async (req, onProgress) => runReport(req, await deps(), onProgress), {
+  scan: async (req, onProgress, gate) => runMarketScan(req, { ...(await deps()), gate }, onProgress),
+  player: async (req) => marketPlayer(req, await deps()),
+});
 
 self.addEventListener("message", (e: MessageEvent) => {
   void handle(e.data, (res) => self.postMessage(res));

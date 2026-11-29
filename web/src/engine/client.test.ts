@@ -145,3 +145,25 @@ test("a worker error with an empty message rejects with a fallback", async () =>
   w.fail("");
   await expect(p).rejects.toThrow("worker error");
 });
+
+test("marketScan relays progress and resolves with the last; marketPlayer resolves with the result", async () => {
+  const posted: any[] = [];
+  const listeners: Listener[] = [];
+  const worker: WorkerLike = { postMessage: (m) => posted.push(m), addEventListener: (type, l) => type === "message" && listeners.push(l) };
+  const engine = createEngine(worker);
+  const reply = (data: unknown) => listeners.forEach((l) => l({ data }));
+  const seen: unknown[] = [];
+  const scanning = engine.marketScan({ leagueId: "L1", scope: "format", years: 2 }, (p) => seen.push(p));
+  expect(posted[0]).toEqual({ id: 1, type: "market-scan", leagueId: "L1", scope: "format", years: 2 });
+  reply({ id: 1, type: "market-progress", progress: { found: 1 } });
+  reply({ id: 1, type: "market-scanned", progress: { found: 2 } });
+  expect(await scanning).toEqual({ found: 2 });
+  expect(seen).toEqual([{ found: 1 }]);
+  const looking = engine.marketPlayer({ leagueId: "L1", playerId: "1001", scope: "format", years: 2 });
+  expect(posted[1]).toEqual({ id: 2, type: "market-player", leagueId: "L1", playerId: "1001", scope: "format", years: 2 });
+  reply({ id: 2, type: "market-player", result: { n: 3 } });
+  expect(await looking).toEqual({ n: 3 });
+  const failing = engine.marketPlayer({ leagueId: "L1", playerId: "1", scope: "format", years: 2 });
+  reply({ id: 3, type: "error", message: "no" });
+  await expect(failing).rejects.toThrow(EngineError);
+});
