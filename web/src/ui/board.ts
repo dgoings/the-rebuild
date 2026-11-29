@@ -3,7 +3,9 @@ import css from "../../../rebuild/templates/board.css?raw";
 import body from "../../../rebuild/templates/board_body.html?raw";
 import boardJs from "../../../rebuild/templates/board.js?raw";
 import weightsJs from "../../../rebuild/templates/board_weights.js?raw";
-import { createEngine, type WorkerLike } from "../engine/client";
+import { createEngine, type EngineClient, type WorkerLike } from "../engine/client";
+import type { MarketScope } from "../engine/python";
+import { YEARS_DEFAULT, type MarketProgress, type MarketResult } from "../report/market";
 import type { RunResult } from "../report/run";
 import { validLeagueId } from "./form";
 
@@ -77,6 +79,48 @@ function noticeList(doc: Document, notices: string[]): HTMLElement {
   return box;
 }
 
+/** What board.js reads as window.__MARKET__: the page's way to the player market in the engine worker. */
+export type MarketBridge = {
+  player(playerId: string, scope: MarketScope, years: number): Promise<MarketResult>;
+  scan(scope: MarketScope, years: number): Promise<MarketProgress>;
+  onProgress(cb: (p: MarketState) => void): void;
+  progress(): MarketState | null;
+};
+/** A scan's progress, and whether that scan has finished (or failed: phase "failed"). */
+export type MarketState = MarketProgress & { done: boolean };
+
+const FAILED: MarketProgress = { found: 0, target: 0, seasonsDone: 0, seasonsTotal: 0, phase: "failed" };
+
+/** The bridge for one league. Scans run one at a time, in the order asked; each holds Sleeper to the scan's own rate,
+ * so two at once would double it. */
+export function marketBridge(engine: EngineClient, leagueId: string): MarketBridge {
+  let state: MarketState | null = null;
+  const listeners: Array<(p: MarketState) => void> = [];
+  const emit = (p: MarketState) => {
+    state = p;
+    for (const cb of listeners) cb(p);
+  };
+  let queue: Promise<unknown> = Promise.resolve();
+  return {
+    player: (playerId, scope, years) => engine.marketPlayer({ leagueId, playerId, scope, years }),
+    scan(scope, years) {
+      const run = queue.then(() =>
+        engine.marketScan({ leagueId, scope, years }, (p) => emit({ ...p, done: false })).then(
+          (p) => (emit({ ...p, done: true }), p),
+          (e: unknown) => {
+            emit({ ...(state ?? FAILED), phase: "failed", done: true });
+            throw e;
+          },
+        ),
+      );
+      queue = run.catch(() => {});
+      return run;
+    },
+    onProgress: (cb) => void listeners.push(cb),
+    progress: () => state,
+  };
+}
+
 export type BoardWorker = WorkerLike & { terminate(): void };
 const engineWorker = (): BoardWorker =>
   new Worker(new URL("../engine/worker.ts", import.meta.url), { type: "module" });
@@ -130,15 +174,19 @@ export function startBoard(
   if (fresh) again.searchParams.set("fresh", "1");
 
   const worker = createWorker();
-  createEngine(worker)
+  const engine = createEngine(worker);
+  engine
     .report({ ...query, ...(fresh ? { fresh: true } : {}) }, step)
     .then((report) => {
-      worker.terminate();
+      // The worker stays: the player market's scan and lookups run in it.
+      const bridge = marketBridge(engine, query.leagueId);
+      (win as unknown as { __MARKET__: MarketBridge }).__MARKET__ = bridge;
       mountBoard(doc, sources, report.board_data);
       const notices = boardNotices(report);
       if (notices.length) doc.body.prepend(noticeList(doc, notices));
       doc.body.append(controls(doc, win));
       doc.body.style.paddingBottom = CONTROLS_CLEARANCE;
+      bridge.scan("format", YEARS_DEFAULT).catch(() => {}); // a failure shows in the Player market view
     })
     .catch((e: unknown) => {
       worker.terminate();

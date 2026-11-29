@@ -302,6 +302,85 @@ function renderHistory() {
   el.querySelector("#h-season").onchange = e => { st.season = e.target.value; save(); render(); };
 }
 
+// Player market view (the hosted site only: it needs window.__MARKET__, the page's bridge to the engine worker). Search a
+// rostered player and see what he fetched in real trades across Sleeper leagues, against today's DynastyProcess value.
+const MARKET = window.__MARKET__ || null;
+const MKT_PLAYERS = DATA.teams.flatMap(t => t.players.map(p => ({id: String(p.id), label: `${p.name} · ${p.pos}${p.team ? " · " + p.team : ""}`})));
+let mres = null, mbusy = false, merr = null, mprog = null;
+const mst = () => sel.market || (sel.market = {pid: null, scope: "format", years: 2});
+const pctSigned = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n) + "%";
+function marketProgressText() {
+  const p = mprog || MARKET.progress();
+  if (!p) return "starting the market scan";
+  if (p.phase === "failed") return "the market scan stopped; refresh data to try again";
+  if (p.done) return `market ready: ${p.found} leagues`;
+  if (p.phase === "discover") return `scanning leagues: ${p.found} of ~${p.target}`;
+  return `scanning leagues: ${p.seasonsDone} of ${p.seasonsTotal} seasons read`;
+}
+function marketQuery() {
+  const st = mst();
+  if (!st.pid) return;
+  const asked = JSON.stringify([st.pid, st.scope, st.years]);
+  mbusy = true; merr = null;
+  if (sel.view === "market") renderMarket();
+  MARKET.player(st.pid, st.scope, st.years).then(r => {
+    if (JSON.stringify([mst().pid, mst().scope, mst().years]) !== asked) return;   // a newer question is on its way
+    mres = r; mbusy = false;
+    if (sel.view === "market") renderMarket();
+  }, e => {
+    mbusy = false; merr = (e && e.message) || String(e);
+    if (sel.view === "market") renderMarket();
+  });
+}
+function marketScan(change) {
+  Object.assign(mst(), change); save();
+  MARKET.scan(mst().scope, mst().years).then(() => marketQuery(), () => marketQuery());
+  marketQuery();
+}
+if (MARKET) MARKET.onProgress(p => {
+  mprog = p;
+  const line = document.getElementById("m-prog");
+  if (line) line.textContent = marketProgressText();
+  if (p && p.done && mres && mres.partial) marketQuery();
+});
+function renderMarket() {
+  const el = document.getElementById("market"), st = mst(), r = mres;
+  const h = [];
+  const buttons = () => (st.years < 5 ? `<button type="button" class="open" data-m="older">Scan older trades</button>` : "")
+    + (st.scope !== "all" ? `<button type="button" class="open" data-m="all">Scan all leagues</button>` : "");
+  const cur = MKT_PLAYERS.find(p => p.id === st.pid);
+  h.push(`<div class="hsec"><h2>Player market</h2>
+    <p class="hint">What a player fetches in real trades across Sleeper leagues. Each trade is priced at the DynastyProcess values of its week, in that league's format: what the side that got him gave, over what it got. Those ratios, weighted toward recent trades, are carried onto his value today. Other leagues are named by format only.</p>
+    <div class="ctl"><label>Player <input id="m-q" list="m-players" placeholder="Search a player…" autocomplete="off" value="${esc(cur ? cur.label : "")}"></label>
+    <datalist id="m-players">${MKT_PLAYERS.map(p => `<option data-pid="${esc(p.id)}" value="${esc(p.label)}"></option>`).join("")}</datalist>
+    <span id="m-prog">${esc(marketProgressText())}</span></div>`);
+  if (merr) h.push(`<p class="hint">${esc(merr)}</p>`);
+  else if (mbusy && !r) h.push(`<p class="hint">Looking up trades…</p>`);
+  else if (r) {
+    const where = st.scope === "all" ? "all leagues" : "your format";
+    const sub = `from ${r.n} trade${r.n === 1 ? "" : "s"} · ${where} · last ${st.years} years · most weight on the last 4 months${r.partial ? " · still scanning, more to come" : ""}`;
+    const big = r.fetch == null ? "" : `<div class="mkt-num"><span>Fetches about <b>${fmt(r.fetch)}</b> this week</span><span>DynastyProcess ${fmt(r.dpNow)}</span><span class="${r.gapPct > 0 ? "good" : r.gapPct < 0 ? "bad" : "mid"}">${pctSigned(r.gapPct)}</span></div>`;
+    const title = r.n === 0 ? `No trades found for ${esc(r.name)}` : r.few ? `Only ${r.n} trades: a rough read` : `${esc(r.name)} <small>${esc(r.pos)}</small>`;
+    const lead = r.n === 0 || r.few;
+    h.push(`<div class="mkt-head"><h3>${title}</h3>${big}<p class="hint">${esc(sub)}${r.skipped ? ` · ${r.skipped} more could not be priced` : ""}</p>${lead ? `<div class="mkt-btns">${buttons()}</div>` : ""}</div>`);
+    if (r.rows.length) {
+      const heads = ["Date", "League", "Side got", "Side gave", "Paid vs DP"];
+      h.push(`<div class="tw"><table class="ht"><thead><tr>${heads.map(x => `<th>${x}</th>`).join("")}</tr></thead><tbody>
+        ${r.rows.map(x => `<tr><td>${esc(x.date)}</td><td data-l="${heads[1]}">${esc(x.where)}</td><td data-l="${heads[2]}">${esc(x.got.join(", "))}</td><td data-l="${heads[3]}">${esc(x.gave.join(", "))}</td><td data-l="${heads[4]}" class="${x.ratio >= 1.08 ? "good" : x.ratio <= 0.92 ? "bad" : "mid"}">${x.ratio.toFixed(2)}×</td></tr>`).join("")}
+        </tbody></table></div>`);
+    }
+    if (!lead && buttons()) h.push(`<div class="mkt-btns">${buttons()}</div>`);
+  }
+  el.innerHTML = h.join("") + `</div>`;
+  const q = el.querySelector("#m-q");
+  q.onchange = () => {
+    const hit = MKT_PLAYERS.find(p => p.label === q.value);
+    if (!hit) return;
+    mst().pid = hit.id; mres = null; save(); marketQuery();
+  };
+  el.querySelectorAll("[data-m]").forEach(b => b.onclick = () => marketScan(b.dataset.m === "all" ? {scope: "all"} : {years: 5}));
+}
+
 function render() {
   const other = T[sel.team];
   document.getElementById("h1").innerHTML = `${esc(DATA.league)} Trade Board <span class="call${CALL_NAME[DATA.mode] ? " " + DATA.mode : ""}">${esc(DATA.mode)}</span>`;
@@ -311,17 +390,24 @@ function render() {
 
   const TH_ = DATA.trade_history, nHist = TH_ ? TH_.trades.length : 0;
   const nDeals = DATA.deals.length + MULTI.length;
-  const view = (sel.view === "compare" && nDeals) ? "compare" : (sel.view === "history" && nHist) ? "history" : "board";
+  const view = (sel.view === "compare" && nDeals) ? "compare" : (sel.view === "history" && nHist) ? "history" : (sel.view === "market" && MARKET) ? "market" : "board";
   const views = document.getElementById("views");
-  views.hidden = !nDeals && !nHist;
+  views.hidden = !nDeals && !nHist && !MARKET;
   views.innerHTML = `<button class="view" role="tab" aria-selected="${view === "board"}" data-view="board">Trade board</button>`
     + (nDeals ? `<button class="view" role="tab" aria-selected="${view === "compare"}" data-view="compare">All deals (${nDeals})</button>` : "")
-    + (nHist ? `<button class="view" role="tab" aria-selected="${view === "history"}" data-view="history">League trades (${nHist})</button>` : "");
+    + (nHist ? `<button class="view" role="tab" aria-selected="${view === "history"}" data-view="history">League trades (${nHist})</button>` : "")
+    + (MARKET ? `<button class="view" role="tab" aria-selected="${view === "market"}" data-view="market">Player market</button>` : "");
   views.querySelectorAll(".view").forEach(b => b.onclick = () => { sel.view = b.dataset.view; save(); render(); });
   const tabs = document.getElementById("tabs");
   tabs.hidden = document.getElementById("board").hidden = document.getElementById("weights").hidden = view !== "board";
   document.getElementById("compare").hidden = view !== "compare";
   document.getElementById("history").hidden = view !== "history";
+  document.getElementById("market").hidden = view !== "market";
+  if (view === "market") {
+    document.getElementById("sub").textContent = `${DATA.season} · week ${DATA.week} · real trades across Sleeper leagues, against DynastyProcess values as of ${DATA.asof}`;
+    renderMarket();
+    return;
+  }
   if (view === "compare") {
     document.getElementById("sub").textContent = `${DATA.season} · week ${DATA.week} · values as of ${DATA.asof} · ${DATA.deals.length} two-team and ${MULTI.length} three-team deals across ${withDeals.length} teams`;
     renderCompare();

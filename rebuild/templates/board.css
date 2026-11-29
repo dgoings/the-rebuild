@@ -325,3 +325,11 @@ h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;letter-spacing:.0
 @media (max-width:620px){.tside + .tside{border-left:0;border-top:1px solid var(--line)}}
 [hidden]{display:none !important}
 @media (prefers-reduced-motion:no-preference){.row,.chip{transition:box-shadow .15s,background .15s}}
+/* Player market (hosted site only) */
+#market .ctl input{min-width:min(100%,300px);font:inherit;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+#market .ctl input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mkt-head{margin-top:14px}
+.mkt-head h3{font:700 20px var(--display);text-transform:uppercase}.mkt-head h3 small{color:var(--muted);font-size:13px;margin-left:6px}
+.mkt-num{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-top:6px;font-variant-numeric:tabular-nums}
+.mkt-num b{font:700 26px var(--display)}.mkt-num .good{color:var(--recv);font-weight:700}.mkt-num .bad{color:var(--send);font-weight:700}.mkt-num .mid{color:var(--muted)}
+.mkt-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
