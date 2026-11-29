@@ -9,7 +9,7 @@ from unittest import mock
 
 from rebuild import engine, web_api
 from rebuild.league import League
-from tests import make_web_fixture, synth_league
+from tests import make_web_fixture, market_fixture, synth_league
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCHMARKS = os.path.join(ROOT, "benchmarks")
@@ -34,6 +34,8 @@ assert json.loads(web_api.plan(texts.get, league_id))["found"]
 out = json.loads(web_api.build(texts.get, league_id, "Team 3", run_at))
 assert out["ok"], out
 json.dump(out["report"], open(sys.argv[2], "w"))
+step = json.loads(web_api.market_plan(texts.get, json.dumps({"league_id": league_id, "scope": "format", "years": 2, "season": 2026})))
+assert "missing" in step and "progress" in step, step
 """
 
 
@@ -182,6 +184,70 @@ class ApiTest(unittest.TestCase):
         self.assertIn("offline", out["message"])
 
 
+class MarketApiTest(unittest.TestCase):
+    NOW = "2026-11-20T12:00:00+00:00"
+
+    def setUp(self):
+        texts = market_fixture.world()
+        step = lambda lookup: json.loads(web_api.market_plan(lookup, json.dumps(  # noqa: E731
+            {"league_id": "L1", "scope": "format", "years": 2, "season": market_fixture.WORLD_SEASON})))
+        _, _, self.answered, _ = market_fixture.resolve(texts, step)
+        when = "2025-01-01T00:00:00Z"
+        self.extra = {"players": json.dumps(market_fixture.pdb(market_fixture.WORLD_PLAYERS)),
+                      "values_csv": market_fixture.values_csv({"Player Bix|RB": 5000}),
+                      "snapshot_index": json.dumps([[when, "5a000"]]),
+                      "snapshot/5a000": market_fixture.values_csv({"Player Bix|RB": 4000, "Player Cod|WR": 4400}, date="2025-01-01")}
+
+    def player(self, lookup, scope="format"):
+        return json.loads(web_api.market_player(lookup, json.dumps(
+            {"league_id": "L1", "player_id": "1001", "scope": scope, "years": 2, "now": self.NOW})))
+
+    def test_market_player_asks_then_answers(self):
+        have = {}
+        texts = {**market_fixture.world(), **self.answered, **self.extra}
+        for _ in range(5):
+            out = self.player(have.get)
+            if "missing" not in out:
+                break
+            for k in out["missing"]:
+                have[k] = texts.get(k, "null")
+        self.assertTrue(out["ok"], out)
+        r = out["result"]
+        self.assertFalse(r["partial"])
+        # 1001 for 1002 in L1 (2026), L0 (2025) and L2 (2026); L5p's 2025 trade is in the window too
+        self.assertEqual(r["n"], 4)
+        self.assertEqual((r["dp_now"], r["fetch"], r["gap_pct"]), (5000, 5500, 10))
+        self.assertEqual(sorted({x["where"] for x in r["rows"]}), ["12T SF 0.5PPR", "your league"])
+        self.assertEqual(r["leagues"], 2)
+        self.assertIn("snapshot/5a000", have)
+
+    def test_market_player_partial(self):
+        texts = {**market_fixture.world(), **self.answered, **self.extra, "market/season/L2": "null"}
+        r = self.player(lambda k: texts.get(k, "null"))["result"]
+        self.assertTrue(r["partial"])
+        self.assertEqual(r["n"], 3)
+
+    def test_market_player_before_any_scan(self):
+        texts = {**market_fixture.world(), **self.extra}
+        r = self.player(lambda k: texts.get(k, "null"))["result"]
+        self.assertTrue(r["partial"])
+        self.assertEqual((r["n"], r["fetch"], r["few"]), (0, None, True))
+
+    def test_market_player_unknown_league(self):
+        out = self.player(lambda k: "null")
+        self.assertFalse(out["ok"])
+
+    def test_market_player_with_all_scope_reads_both_pools(self):
+        texts = {**market_fixture.world(), **self.answered, **self.extra}
+        asked = []
+        def lookup(k):
+            asked.append(k)
+            return texts.get(k, "null")
+        self.player(lookup, scope="all")
+        self.assertIn("market/seasons/all", asked)
+        self.assertIn("market/seasons/format", asked)
+
+
 class BrowserEnvironmentTest(unittest.TestCase):
     def run_refusing(self, path, benchmarks):
         source = synth_league.make_inputs()
@@ -208,7 +274,7 @@ class BrowserEnvironmentTest(unittest.TestCase):
             with zipfile.ZipFile(zp) as z:
                 names = set(z.namelist())
                 z.extractall(os.path.join(tmp, "unpacked"))
-            for n in ("rebuild/engine.py", "rebuild/web_api.py", "benchmarks/benchmark-dynasty-12team-sf-halfppr-tep.json", "benchmarks/dynasty-12team-sf-halfppr.json"):
+            for n in ("rebuild/engine.py", "rebuild/web_api.py", "rebuild/market.py", "benchmarks/benchmark-dynasty-12team-sf-halfppr-tep.json", "benchmarks/dynasty-12team-sf-halfppr.json"):
                 self.assertIn(n, names)
             for n in ("rebuild/cli.py", "rebuild/fetch.py", "rebuild/sleeper.py", "rebuild/__main__.py", "rebuild/inputs.py", "rebuild/pdf.py"):
                 self.assertNotIn(n, names)

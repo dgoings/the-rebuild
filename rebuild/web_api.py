@@ -8,10 +8,12 @@ player table), `values_csv`, `snapshot_index` (`[[iso date, sha], ...]`) and `sn
 The inputs are assembled with the CLI's own code, so the engine sees what the CLI would have seen. `plan` says what the
 page still has to fetch, `build` runs the engine; both return JSON text. Nothing here reads the network, the disk (but
 the shipped benchmarks, in BENCHMARK_DIR) or the clock (but the `fetched` date `season_bundle` notes)."""
+import datetime as dt
 import json
 
 from . import benchmarks as bmod
 from . import engine
+from . import market
 from . import trade_history as thmod
 from .crawl import season_bundle
 from .league import League, league_pull
@@ -169,3 +171,23 @@ def build(lookup, league_id: str, team: str, run_at: str, log=None) -> str:
         return json.dumps({"ok": True, "report": report}, allow_nan=False)
     except (TypeError, ValueError) as e:  # a report the browser could not read (NaN, a set)
         return json.dumps({"ok": False, "kind": "engine", "message": f"{type(e).__name__}: {e}"})
+
+
+def market_plan(lookup, request_json: str) -> str:
+    """One step of the player market scan (`market.scan_step`). The request is {"league_id", "scope": "format" | "all",
+    "years", "season"}. Unlike `plan` and `build`, the market lookup answers "null" for a key it tried and found
+    absent, and None only for a key not tried yet."""
+    req = json.loads(request_json)
+    return json.dumps(market.scan_step(lookup, str(req["league_id"]), req["scope"], int(req["years"]), int(req["season"])))
+
+
+def market_player(lookup, request_json: str) -> str:
+    """What one player fetches this week (`market.player_lookup`), with the same lookup rule as `market_plan`. The
+    request is {"league_id", "player_id", "scope", "years", "now": ISO 8601 with a zone}."""
+    req = json.loads(request_json)
+    now = dt.datetime.fromisoformat(req["now"].replace("Z", "+00:00")).astimezone(dt.timezone.utc)
+    try:
+        out = market.player_lookup(lookup, str(req["league_id"]), str(req["player_id"]), req["scope"], int(req["years"]), now)
+    except Exception as e:  # noqa: BLE001 - the page shows whatever went wrong
+        out = {"ok": False, "message": f"{type(e).__name__}: {e}"}
+    return json.dumps(out, allow_nan=False)

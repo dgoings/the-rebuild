@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import unittest
+from unittest import mock
 
 from rebuild import market
 from rebuild import trade_history
@@ -136,6 +137,69 @@ class PriceTest(unittest.TestCase):
         index, _ = index_and_snapshots((ago(300), {}, None), (ago(100), {}, None), (ago(5), {}, None))
         s = season("L1", [mf.trade(ago(50), {1: ["1001"], 2: ["1002"]}), mf.trade(ago(60), {1: ["1003"], 2: ["1002"]})])
         self.assertEqual(market.needed_snapshot_shas([s], index, "1001", NOW, 2), [index[1][1]])
+
+
+class ScanTest(unittest.TestCase):
+    def scan(self, scope="format", years=2, texts=None):
+        texts = mf.world() if texts is None else texts
+        return mf.resolve(texts, lambda lookup: market.scan_step(lookup, "L1", scope, years, mf.WORLD_SEASON))
+
+    def test_scan_runs_to_done(self):
+        steps, asked, answered, last = self.scan()
+        self.assertLess(steps, 12)
+        self.assertEqual(json.loads(answered["market/pool/format"])["lids"], ["L2", "L5"])
+        seasons = json.loads(answered["market/seasons/format"])
+        self.assertEqual(sorted(seasons["lids"]), ["L0", "L1", "L2", "L5", "L5p"])
+        self.assertEqual(sorted(seasons["own"]), ["L0", "L1"])
+        self.assertTrue(seasons["complete"])
+        for lid in ("L0", "L1", "L2", "L5p"):
+            self.assertEqual(len(json.loads(answered[f"market/season/{lid}"])["trades"]), 1, lid)
+        self.assertEqual(json.loads(answered["market/season/L5"])["trades"], [])
+        self.assertEqual(last["progress"]["seasons_done"], last["progress"]["seasons_total"])
+        self.assertEqual((last["progress"]["found"], last["progress"]["target"]), (2, 150))
+
+    def test_all_scope_skips_the_format_family(self):
+        _, _, answered, _ = self.scan(scope="all")
+        self.assertEqual(json.loads(answered["market/pool/all"])["lids"], ["L3"])
+
+    def test_pre_draft_leagues_walk_back(self):
+        _, asked, answered, _ = self.scan()
+        self.assertIn("league/L5p", asked)
+        self.assertIn("market/season/L5p", answered)
+
+    def test_years_window_stops_the_walk(self):
+        _, asked, _, _ = self.scan(years=0)
+        self.assertNotIn("league/L5p/transactions/1", asked)
+        self.assertNotIn("league/L0/transactions/1", asked)
+
+    def test_target_caps_the_pool(self):
+        with mock.patch.object(market, "TARGET_LEAGUES", 1):
+            _, _, answered, _ = self.scan()
+        self.assertEqual(json.loads(answered["market/pool/format"])["lids"], ["L2"])
+
+    def test_absent_keys_are_not_asked_again(self):
+        texts = {k: v for k, v in mf.world().items() if "/transactions/" not in k}
+        _, asked, answered, _ = self.scan(texts=texts)
+        self.assertEqual(len(asked), len(set(asked)))
+        self.assertEqual(json.loads(answered["market/season/L2"])["trades"], [])
+
+    def test_cached_pool_skips_discovery(self):
+        texts = mf.world()
+        texts["market/pool/format"] = json.dumps({"lids": ["L2"], "built": "2026-11-20"})
+        _, asked, _, _ = self.scan(texts=texts)
+        self.assertFalse([k for k in asked if k.startswith("user/")])
+
+    def test_batches_are_capped(self):
+        with mock.patch.object(market, "MAX_KEYS", 5):
+            out = market.scan_step(lambda k: None, "L1", "format", 2, mf.WORLD_SEASON)
+            self.assertLessEqual(len(out["missing"]), 5)
+            steps, asked, _, _ = self.scan()
+        self.assertEqual(len(asked), len(set(asked)))
+
+    def test_unknown_league_is_done_with_nothing(self):
+        steps, _, _, last = mf.resolve({}, lambda lookup: market.scan_step(lookup, "L9", "format", 2, mf.WORLD_SEASON))
+        self.assertTrue(last["done"])
+        self.assertEqual(last["progress"]["found"], 0)
 
 
 class PlayerValueTest(unittest.TestCase):
