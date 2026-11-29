@@ -94,6 +94,24 @@ def _starter_points(bundles):
 
 
 # ------------------------------------------------------------------ the history
+def player_name(pdb, pid):
+    p = pdb.get(pid) or {}
+    return p.get("full_name") or " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x) or pid
+
+
+def player_value(values, pdb, pid):
+    """A player's value in `values`, matched the way the feed names him; 0 when the feed does not list him."""
+    p = dict(pdb.get(pid) or {})
+    if not p.get("full_name"):
+        p["full_name"] = player_name(pdb, pid)
+    # two-way players (Travis Hunter is a DB in Sleeper, a WR in the values feed): try each listed position
+    for pos in [p.get("position")] + [x for x in p.get("fantasy_positions") or [] if x != p.get("position")]:
+        val = values.player({**p, "position": pos})
+        if val:
+            return val
+    return 0
+
+
 def _seasons(bundles):
     return sorted(bundles.values(), key=lambda b: int(b["league"]["season"]))
 
@@ -139,8 +157,7 @@ def build(bundles, league, values, index, snapshots, now, log=print):
         return snaps[sha]
 
     def pname(pid):
-        p = pdb.get(pid) or {}
-        return p.get("full_name") or " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x) or pid
+        return player_name(pdb, pid)
 
     def ppos(pid):
         p = pdb.get(pid) or {}
@@ -148,15 +165,7 @@ def build(bundles, league, values, index, snapshots, now, log=print):
         return p.get("position") if p.get("position") in ("QB", "RB", "WR", "TE") else (fantasy[0] if fantasy else p.get("position") or "?")
 
     def pval(v, pid):
-        p = dict(pdb.get(pid) or {})
-        if not p.get("full_name"):
-            p["full_name"] = pname(pid)
-        # two-way players (Travis Hunter is a DB in Sleeper, a WR in the values feed): try each listed position
-        for pos in [p.get("position")] + [x for x in p.get("fantasy_positions") or [] if x != p.get("position")]:
-            val = v.player({**p, "position": pos})
-            if val:
-                return val
-        return 0
+        return player_value(v, pdb, pid)
 
     def age_on(pid, when):
         bd = (pdb.get(pid) or {}).get("birth_date")
