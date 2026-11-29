@@ -20,6 +20,15 @@ const pages: Record<string, string> = {
   [PLAYERS]: fixtureText("players.json"),
   [INDEX]: fixtureText("snapshot_index.json"),
 };
+/** A stub engine's market half: reports never call it. */
+const noMarket = {
+  marketPlan: () => {
+    throw new Error("not used");
+  },
+  marketPlayer: () => {
+    throw new Error("not used");
+  },
+};
 const snapshotUrls = Object.keys(http).filter((u) => /dynastyprocess\/data\/(?!master)/.test(u));
 
 let tmp: string;
@@ -231,6 +240,7 @@ describe("runReport", () => {
         return { ok: true, report: { league_id: meta.league_id, roster_id: 1, summary: {}, board_data: {}, brief: "" } };
       },
       loadedModules: () => [],
+      ...noMarket,
     };
     const served = { ...pages, ...Object.fromEntries(shas.map((sha) => [snapshotUrl(sha), `csv ${sha}`])) };
     const { f, deps } = setup({ served });
@@ -263,6 +273,7 @@ describe("runReport", () => {
           return { ok: true, report: { league_id: meta.league_id, roster_id: 1, summary: {}, board_data: {}, brief: "" } };
         },
         loadedModules: () => [],
+      ...noMarket,
       };
       const { deps } = setup({ served });
       await runReport({ leagueId: meta.league_id, team: meta.team }, { ...deps, engine: async () => stub }, () => {});
