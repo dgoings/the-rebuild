@@ -49,6 +49,10 @@ def price(conn, index, texts):
 
 
 class StoreTest(unittest.TestCase):
+    def test_price_batch_fits_d1(self):
+        self.assertLessEqual(ms.PRICE_BATCH, 100)   # pieces_sql and sides_sql bind one tid each; D1 binds at most 100
+
+
     def test_family_key_matches_same_family(self):
         a, b, c = (fmt_of(mf.league("A", 2026)), fmt_of(mf.league("B", 2026)), fmt_of(mf.league("C", 2026, teams=10, superflex=False)))
         self.assertTrue(same_family(a, b))
@@ -77,7 +81,7 @@ class StoreTest(unittest.TestCase):
     def test_prices_trade_like_pr9(self):
         conn = db()
         store(conn, "L1", [mf.trade(NOW - dt.timedelta(days=3), {1: ["1001"], 2: ["1002"]}, tid="T1")])
-        index, texts = snaps((NOW - dt.timedelta(days=30), {"Player Bix|RB": 5000, "Player Cod|WR": 4000}))
+        index, texts = snaps((NOW - dt.timedelta(days=6), {"Player Bix|RB": 5000, "Player Cod|WR": 4000}))
         price(conn, index, texts)
         got = {r["pid"]: round(r["ratio"], 4) for r in rows(conn, "SELECT pid, ratio FROM player_price")}
         self.assertEqual(got, {"1001": 0.8, "1002": 1.25})
@@ -88,13 +92,30 @@ class StoreTest(unittest.TestCase):
     def test_unpriced_trade_is_retried(self):
         conn = db()
         store(conn, "L1", [mf.trade(NOW - dt.timedelta(days=3), {1: ["1001"], 2: ["1002"]}, tid="T1")])
-        index, texts = snaps((NOW - dt.timedelta(days=30), {"Player Bix|RB": 5000, "Player Cod|WR": 4000}))
+        index, texts = snaps((NOW - dt.timedelta(days=6), {"Player Bix|RB": 5000, "Player Cod|WR": 4000}))
         price(conn, index, {})   # the week's snapshot could not be read
         self.assertEqual(rows(conn, "SELECT priced FROM trade")[0]["priced"], 0)
         self.assertEqual(rows(conn, "SELECT * FROM player_price"), [])
         self.assertEqual(ms.needed_shas(ms.unpriced(lambda sql, p=(): rows(conn, sql, p)), index), [index[0][1]])
         price(conn, index, texts)
         self.assertEqual(len(rows(conn, "SELECT * FROM player_price")), 2)
+
+    def test_trade_past_a_stale_index_waits(self):
+        conn = db()
+        store(conn, "L1", [mf.trade(NOW - dt.timedelta(days=3), {1: ["1001"], 2: ["1002"]}, tid="T1")])
+        old = (NOW - dt.timedelta(days=30), {"Player Bix|RB": 5000, "Player Cod|WR": 4000})
+        index, texts = snaps(old)   # the index stopped a month ago: a newer week's values may be missing
+        price(conn, index, texts)
+        self.assertEqual(rows(conn, "SELECT priced FROM trade")[0]["priced"], 0)
+        index, texts = snaps(old, (NOW - dt.timedelta(days=5), {"Player Bix|RB": 5000, "Player Cod|WR": 5000}))
+        price(conn, index, texts)
+        self.assertEqual({r["pid"]: r["ratio"] for r in rows(conn, "SELECT pid, ratio FROM player_price")}, {"1001": 1.0, "1002": 1.0})
+
+    def test_empty_index_prices_nothing(self):
+        conn = db()
+        store(conn, "L1", [mf.trade(NOW - dt.timedelta(days=3), {1: ["1001"], 2: ["1002"]}, tid="T1")])
+        price(conn, [], {})
+        self.assertEqual(rows(conn, "SELECT priced FROM trade")[0]["priced"], 0)
 
     def test_trade_before_the_feed_is_done_unpriced(self):
         conn = db()

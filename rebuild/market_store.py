@@ -9,7 +9,8 @@ from .league import fmt_of
 from .trade_history import snapshot_for, snapshot_values
 
 SCHEMA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "migrations", "0001_market.sql")
-PRICE_BATCH = 200   # unpriced trades read per round
+PRICE_BATCH = 90    # unpriced trades read per round: pieces_sql and sides_sql bind one tid each, and D1 binds at most 100
+STALE_INDEX_DAYS = 8   # DynastyProcess commits weekly: a trade this long after the newest snapshot waits for the index
 
 
 def statements_for_season(rec, league, root, now_iso):
@@ -93,12 +94,23 @@ def needed_shas(pairs, index):
     return out
 
 
+def _stale(index, t):
+    """True when the index may be missing the snapshot for trade `t`: it is empty (it could not be read) or ends
+    more than STALE_INDEX_DAYS before the trade. Pricing then would fix the trade at an older week's values for good."""
+    if not index:
+        return True
+    newest = dt.datetime.strptime(index[-1][0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+    return _when(t) > newest + dt.timedelta(days=STALE_INDEX_DAYS)
+
+
 def price_statements(pairs, pdb, index, snapshots):
     """Prices `pairs` (from `unpriced`) at the values of each trade's week. `snapshots` maps sha -> CSV text; a trade
-    whose snapshot text is missing stays unpriced for a later run. A trade from before the feed began is marked
-    priced with no values."""
+    whose snapshot text is missing, or that the index may not reach yet (`_stale`), stays unpriced for a later run.
+    A trade from before the feed began is marked priced with no values."""
     out, cache = [], {}
     for s, t in pairs:
+        if _stale(index, t):
+            continue
         sd = snapshot_for(index, _when(t))
         if sd is None:
             out.append(("UPDATE trade SET priced = 1 WHERE tid = ?", (t["tid"],)))

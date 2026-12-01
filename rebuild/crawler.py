@@ -104,18 +104,25 @@ async def discover(io, seed, scope, now, years=market.YEARS_OLDER):
     stored = {r["lid"] for r in await io.all("SELECT lid FROM league_season", ())}
     memo = {f"market/pool/{scope}": pool["v"] if fresh_pool else "null"}
     seasons_new = calls = 0
+    held = 0
     for _ in range(10000):
         out = market.scan_step(memo.get, seed, scope, years, season_now)
         stmts = []
         for lid, rec in out["reduced"].items():
             stmts += ms.statements_for_season(rec, json.loads(memo[f"league/{lid}"]), seed, _iso(now))
             memo[f"market/season/{lid}"] = "{}"
+            for w in range(1, market.WEEKS + 1):   # a stored season's weeks are never read again
+                memo.pop(f"league/{lid}/transactions/{w}", None)
             seasons_new += 1
         for key, value in out["store"].items():
             memo[key] = json.dumps(value)
             if key == f"market/pool/{scope}" and not fresh_pool:
                 stmts.append(_kv_put(f"pool/{seed}/{scope}", json.dumps(value), now))
                 fresh_pool = True
+        if fresh_pool:   # with the pool in hand the scan never reads managers or their league lists again
+            for key in [k for k in memo if k.startswith("user/") or k.endswith("/users")]:
+                del memo[key]
+        held = max(held, len(memo))
         if stmts:
             await io.run(stmts)
         if out["done"]:
@@ -132,7 +139,7 @@ async def discover(io, seed, scope, now, years=market.YEARS_OLDER):
         for key, text in (await _fetch_all(io, sleeper)).items():
             memo[key] = text if text is not None else "null"
     await price_pending(io)
-    return {"seasons_new": seasons_new, "calls": calls}
+    return {"seasons_new": seasons_new, "calls": calls, "held": held}
 
 
 async def discovery_due(io, now):
@@ -197,13 +204,15 @@ async def reprice_now(io, now):
                       "name = excluded.name, pos = excluded.pos, sf = excluded.sf, oneqb = excluded.oneqb",
                       (pid, player_name(pdb, pid), p.get("position") or "?", player_value(sf, pdb, pid), player_value(one, pdb, pid))))
     teams = [r["teams"] for r in await io.all("SELECT DISTINCT teams FROM league_season", ())]
-    stmts.append(("DELETE FROM pick_value", ()))
+    # Upsert, then drop past seasons: a run that fails part way leaves yesterday's values, never none.
     for n in teams:
         for flag, v in ((1, sf), (0, one)):
             for ps in range(season_now + 1, season_now + 1 + PICK_YEARS_AHEAD):
                 for rnd in range(1, ROUNDS + 1):
-                    stmts.append(("INSERT INTO pick_value (season, round, teams, superflex, value) VALUES (?, ?, ?, ?, ?)",
+                    stmts.append(("INSERT INTO pick_value (season, round, teams, superflex, value) VALUES (?, ?, ?, ?, ?) "
+                                  "ON CONFLICT (season, round, teams, superflex) DO UPDATE SET value = excluded.value",
                                   (ps, rnd, n, flag, int(v.pick(ps, rnd, (n + 1) // 2, n, season_now, False)))))
+    stmts.append(("DELETE FROM pick_value WHERE season <= ?", (season_now,)))
     stmts.append(_kv_put("now_at", _iso(now), now))
     await io.run(stmts)
 
@@ -224,10 +233,13 @@ async def compute_lists(io, now):
         if r["dynasty"]:
             groups.setdefault(("all", r["pid"]), []).append((r["ratio"], w))
     asof = _iso(now)
-    stmts = [("DELETE FROM market_list", ())]
+    # Upsert this run's rows, then drop the rest: a run that fails part way leaves yesterday's lists, never none.
+    stmts = []
     for (fam, pid), pairs in groups.items():
-        stmts.append(("INSERT INTO market_list (family, pid, ratio, n, asof) VALUES (?, ?, ?, ?, ?)",
+        stmts.append(("INSERT INTO market_list (family, pid, ratio, n, asof) VALUES (?, ?, ?, ?, ?) ON CONFLICT (family, pid) "
+                      "DO UPDATE SET ratio = excluded.ratio, n = excluded.n, asof = excluded.asof",
                       (fam, pid, round(market.weighted_median(pairs), 4), len(pairs), asof)))
+    stmts.append(("DELETE FROM market_list WHERE asof != ?", (asof,)))
     stmts.append(_kv_put("lists_at", asof, now))
     await io.run(stmts)
 
