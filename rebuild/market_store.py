@@ -39,18 +39,23 @@ def statements_for_season(rec, league, root, now_iso):
     return out
 
 
-def unpriced(all_rows, limit=PRICE_BATCH):
-    """[(season record, trade)] for up to `limit` unpriced trades, rebuilt in `reduce_season`'s shape from the rows
-    `all_rows(sql, params)` returns."""
-    trades = all_rows("SELECT t.tid, t.lid, t.season, t.week, t.created, s.superflex, s.teams, s.label "
-                      "FROM trade t JOIN league_season s ON s.lid = t.lid WHERE t.priced = 0 ORDER BY t.created LIMIT ?", (limit,))
-    if not trades:
-        return []
-    tids = [t["tid"] for t in trades]
-    marks = ",".join("?" * len(tids))
-    pieces = all_rows(f"SELECT tid, side, idx, src, kind, pid, pick_season, pick_round FROM piece WHERE tid IN ({marks}) "
-                      "ORDER BY tid, side, idx", tuple(tids))
-    sides = all_rows(f"SELECT tid, side, faab FROM side WHERE tid IN ({marks})", tuple(tids))
+# Unpriced trades after the cursor (created, tid), oldest first: params (created, created, tid, limit).
+UNPRICED_SQL = ("SELECT t.tid, t.lid, t.season, t.week, t.created, s.superflex, s.teams, s.label "
+                "FROM trade t JOIN league_season s ON s.lid = t.lid WHERE t.priced = 0 "
+                "AND (t.created > ? OR (t.created = ? AND t.tid > ?)) ORDER BY t.created, t.tid LIMIT ?")
+
+
+def pieces_sql(n):
+    return (f"SELECT tid, side, idx, src, kind, pid, pick_season, pick_round FROM piece WHERE tid IN ({','.join('?' * n)}) "
+            "ORDER BY tid, side, idx")
+
+
+def sides_sql(n):
+    return f"SELECT tid, side, faab FROM side WHERE tid IN ({','.join('?' * n)})"
+
+
+def assemble(trades, pieces, sides):
+    """[(season record, trade)] in `reduce_season`'s shape, from rows of UNPRICED_SQL, pieces_sql and sides_sql."""
     by_tid = {}
     for t in trades:
         by_tid[t["tid"]] = ({"lid": t["lid"], "season": t["season"], "fmt": {"superflex": bool(t["superflex"]), "teams": t["teams"], "label": t["label"]}},
@@ -62,7 +67,16 @@ def unpriced(all_rows, limit=PRICE_BATCH):
         g = {"p": p["pid"]} if p["kind"] == "p" else {"pk": [p["pick_season"], p["pick_round"]]}
         g["from"] = p["src"]
         side["gets"].append(g)
-    return [by_tid[tid] for tid in tids]
+    return [by_tid[t["tid"]] for t in trades]
+
+
+def unpriced(all_rows, limit=PRICE_BATCH):
+    """The first `limit` unpriced trades, through a synchronous `all_rows(sql, params)` (tests and tools)."""
+    trades = all_rows(UNPRICED_SQL, (-1, -1, "", limit))
+    if not trades:
+        return []
+    tids = tuple(t["tid"] for t in trades)
+    return assemble(trades, all_rows(pieces_sql(len(tids)), tids), all_rows(sides_sql(len(tids)), tids))
 
 
 def _when(t):
