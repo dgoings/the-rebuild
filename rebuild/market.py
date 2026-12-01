@@ -36,12 +36,19 @@ def format_label(lg):
     return label + (" TEP" if f["te_prem"] else "")
 
 
+def family_key(f):
+    """A text key for `fmt_of` output: two formats get the same key exactly when `league.same_family` holds between them
+    (best-ball leagues are kept out of the market separately)."""
+    kind = "dyn" if f["dynasty"] else "keep" if f["keeper"] else "red"
+    return f"{f['teams']}|{'sf' if f['superflex'] else '1qb'}|{round(float(f['rec']), 2):g}|{'tep' if f['te_prem'] else 'no'}|{kind}"
+
+
 def reduce_season(league, weeks):
     """One league-season as the market keeps it. `league` is Sleeper's league object, `weeks` the transaction lists
     of weeks 1-18 (a missing week is an empty list). Completed trades only; no names, user ids or notes."""
     f = fmt_of(league)
     trades = []
-    for txs in weeks:
+    for week, txs in enumerate(weeks, start=1):
         for t in txs or []:
             if t.get("type") != "trade" or t.get("status") != "complete":
                 continue
@@ -60,7 +67,7 @@ def reduce_season(league, weeks):
                 for who in (wb.get("sender"), wb.get("receiver")):
                     if str(who) in sides:
                         sides[str(who)]["faab"] += wb.get("amount") or 0
-            trades.append({"created": int(t["created"]), "sides": sides})
+            trades.append({"tid": str(t.get("transaction_id") or ""), "week": week, "created": int(t["created"]), "sides": sides})
     trades.sort(key=lambda t: t["created"])
     return {"lid": str(league["league_id"]), "season": int(league["season"]), "status": league.get("status") or "",
             "fmt": {"superflex": f["superflex"], "teams": f["teams"] or 12, "label": format_label(league)}, "trades": trades}
@@ -109,6 +116,45 @@ def weighted_median(pairs):
     return pairs[-1][0]
 
 
+def piece_value(v, pdb, g, s):
+    """A received piece's value in `v`: a player by name, a pick at the mid slot of its round in league-season `s`."""
+    if "p" in g:
+        return player_value(v, pdb, g["p"])
+    ps, rnd = g["pk"]
+    n = s["fmt"]["teams"]
+    return v.pick(ps, rnd, (n + 1) // 2, n, s["season"], ps == s["season"])
+
+
+def trade_ratios(s, t, pdb, then):
+    """Prices one trade of league-season `s` at its week's values `then` (None when that week's snapshot is unknown).
+    Returns (values, ratios, skipped): values maps (receiving roster id, piece index) to the piece's value; ratios lists
+    (receiving roster id, player id, gave / got) for every received player that can be priced; skipped counts the
+    received players that cannot. No snapshot, an empty one, or picks moved with no pick rows skip the whole trade;
+    FAAB on the receiving side, a player worth under MIN_PLAYER_VALUE that week, or a side worth 0 skip that player.
+    In 3+ team trades what a side gave is what left it (each piece's `from`)."""
+    received = [(rid, g["p"]) for rid, side in t["sides"].items() for g in side["gets"] if "p" in g]
+    has_picks = any("pk" in g for x in t["sides"].values() for g in x["gets"])
+    if then is None or not then.players or (has_picks and not then.picks):
+        return {}, [], len(received)
+    values = {(rid, k): piece_value(then, pdb, g, s) for rid, side in t["sides"].items() for k, g in enumerate(side["gets"])}
+    ratios, skipped = [], 0
+    for rid, side in t["sides"].items():
+        if len(t["sides"]) > 2:
+            gave_keys = [(r, k) for r, x in t["sides"].items() for k, g in enumerate(x["gets"]) if g["from"] == rid]
+        else:
+            gave_keys = [(r, k) for r, x in t["sides"].items() if r != rid for k in range(len(x["gets"]))]
+        got = sum(values[(rid, k)] for k in range(len(side["gets"])))
+        gave = sum(values[x] for x in gave_keys)
+        for k, g in enumerate(side["gets"]):
+            if "p" not in g:
+                continue
+            if side["faab"] or values[(rid, k)] < MIN_PLAYER_VALUE or not got or not gave:
+                skipped += 1
+                continue
+            ratios.append((rid, g["p"], gave / got))
+    return values, ratios, skipped
+
+
 def price_player(seasons, own_lids, pdb, values_now, index, snapshots, pid, now, years):
     """What `pid` fetches this week, from the reduced `seasons`. `own_lids` are the owner's league's season ids
     (their rows read "your league"); `values_now` is today's feed in the owner's format; `index` and `snapshots`
@@ -120,13 +166,6 @@ def price_player(seasons, own_lids, pdb, values_now, index, snapshots, pid, now,
             cache[(sha, superflex)] = snapshot_values(snapshots[sha], superflex, date)
         return cache[(sha, superflex)]
 
-    def piece(v, g, s):
-        if "p" in g:
-            return player_value(v, pdb, g["p"])
-        ps, rnd = g["pk"]
-        n = s["fmt"]["teams"]
-        return v.pick(ps, rnd, (n + 1) // 2, n, s["season"], ps == s["season"])
-
     def label(g):
         return player_name(pdb, g["p"]) if "p" in g else f"{g['pk'][0]} R{g['pk'][1]}"
 
@@ -134,29 +173,21 @@ def price_player(seasons, own_lids, pdb, values_now, index, snapshots, pid, now,
     for s, t, rid in _his_trades(seasons, pid, now, years):
         when = _when(t["created"])
         sd = snapshot_for(index, when)
-        side = t["sides"][rid]
-        has_picks = any("pk" in g for x in t["sides"].values() for g in x["gets"])
         then = then_values(sd[1], sd[0], s["fmt"]["superflex"]) if sd and sd[1] in snapshots else None
-        if then is None or not then.players or (has_picks and not then.picks) or side["faab"]:
+        _, ratios, _ = trade_ratios(s, t, pdb, then)
+        ratio = next((r for r_rid, p, r in ratios if r_rid == rid and p == pid), None)
+        if ratio is None:
             skipped += 1
             continue
-        if player_value(then, pdb, pid) < MIN_PLAYER_VALUE:
-            skipped += 1
-            continue
-        got_items = side["gets"]
+        side = t["sides"][rid]
         if len(t["sides"]) > 2:
             gave_items = [g for x in t["sides"].values() for g in x["gets"] if g["from"] == rid]
         else:
             gave_items = [g for r, x in t["sides"].items() if r != rid for g in x["gets"]]
-        got = sum(piece(then, g, s) for g in got_items)
-        gave = sum(piece(then, g, s) for g in gave_items)
-        if not got or not gave:
-            skipped += 1
-            continue
         age = (now - when).total_seconds() / 86400
         rows.append({"date": when.strftime("%Y-%m-%d"), "where": "your league" if s["lid"] in own_lids else s["fmt"]["label"],
-                     "got": [label(g) for g in got_items], "gave": [label(g) for g in gave_items],
-                     "ratio": round(gave / got, 2), "weight": round(0.5 ** (age / HALF_LIFE_DAYS), 4), "_t": t["created"]})
+                     "got": [label(g) for g in side["gets"]], "gave": [label(g) for g in gave_items],
+                     "ratio": round(ratio, 2), "weight": round(0.5 ** (age / HALF_LIFE_DAYS), 4), "_t": t["created"]})
     rows.sort(key=lambda r: r["_t"], reverse=True)
     for r in rows:
         del r["_t"]
