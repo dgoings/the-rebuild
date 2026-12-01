@@ -43,12 +43,14 @@ function makeDb(): Db {
   pl.run("1002", HOSTILE, "WR", 3000, 2500);
   pl.run("1003", "Player Dap", "QB", 8000, 2000);
   pl.run("1004", "Player Fem", "TE", 1000, 1000);
+  pl.run("1005", "Player Gus", "WR", 60, 40);   // worth almost nothing now
   db.prepare("INSERT INTO pick_value VALUES (2027, 1, 10, 0, 2600)").run();
   const ml = db.prepare("INSERT INTO market_list VALUES (?, ?, ?, ?, '2026-11-20T07:00:00Z')");
   ml.run(SF, "1001", 1.3, 9);
   ml.run(SF, "1002", 0.6, 7);
   ml.run(SF, "1003", 1.1, 8);   // within 15%: on no list
   ml.run(SF, "1004", 2.0, 2);   // too few trades
+  ml.run(SF, "1005", 2.5, 8);   // a big gap on a player no one rosters: on no list
   ml.run("all", "1001", 1.2, 10);
   db.prepare("INSERT INTO player_price VALUES ('t1', '1001', 1.3, ?)").run(NOW - DAY);
   db.prepare("INSERT INTO player_price VALUES ('b1', '1003', 0.9, ?)").run(NOW - 2 * DAY);
@@ -153,7 +155,7 @@ describe("/api/market", () => {
 describe("/api/players", () => {
   it("searches names", async () => {
     const r = await get(makeDb(), `/api/players?q=player`);
-    expect(r.body.map((p: any) => p.pid)).toEqual(["1003", "1001", "1004"]);
+    expect(r.body.map((p: any) => p.pid)).toEqual(["1003", "1001", "1004", "1005"]);
     expect((await get(makeDb(), `/api/players?q=p`)).body).toEqual([]);
     expect((await get(makeDb(), `/api/players?q=${encodeURIComponent("%")}x`)).body).toEqual([]);
   });

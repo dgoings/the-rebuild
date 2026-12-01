@@ -9,6 +9,7 @@ export const MAX_PLAYERS = 20; // D1 binds at most 100 parameters per statement
 export const MIN_TRADES = 5; // FEW_TRADES in rebuild/market.py
 export const GAP = 0.15; // a list needs a 15% gap from DynastyProcess either way
 export const LIST_ROWS = 30;
+export const MIN_PLAYER_VALUE = 500; // MIN_PLAYER_VALUE in rebuild/market.py, applied to today's value: below it a player is roster filler
 const LIST_YEARS = 2;
 const DAY = 86_400_000;
 const FAMILY = /^\d{1,2}\|(sf|1qb)\|\d+(\.\d+)?\|(tep|no)\|(dyn|keep|red)$/;
@@ -145,7 +146,7 @@ async function market(db: Db, q: URLSearchParams) {
       const dpNow = superflex ? r.sf : r.oneqb;
       return { pid: r.pid, name: r.name, pos: r.pos, ratio: r.ratio, n: r.n, dpNow, fetch: Math.round(dpNow * r.ratio) };
     })
-    .filter((r) => r.dpNow > 0)
+    .filter((r) => r.dpNow >= MIN_PLAYER_VALUE)
     .sort((a, b) => Math.abs(b.ratio - 1) - Math.abs(a.ratio - 1));
   return {
     asof,
