@@ -1,0 +1,29 @@
+{
+  // The daily trade-market crawl (src/entry.py): a Python Worker whose cron starts the MarketCrawl Workflow, writing to
+  // the same D1 database the site reads. Build first: `python3 crawler/build.py`. Secrets per environment (never in the
+  // repo): `wrangler secret put SEEDS --env staging` (comma-separated league ids) and `SITE` (the site's origin).
+  // Staging runs daily; production has no schedule until it is promoted.
+  "name": "the-rebuild-crawl",
+  "main": "src/entry.py",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["python_workers", "python_workflows", "disable_python_external_sdk"],
+  "workers_dev": false,
+  "limits": { "subrequests": 50000, "cpu_ms": 300000 },
+  "python_modules": { "exclude": ["**/*.pyc", "**/__pycache__"] },
+  "env": {
+    "staging": {
+      "name": "the-rebuild-crawl-staging",
+      "workers_dev": false,
+      "triggers": { "crons": ["23 7 * * *"] },
+      "workflows": [{ "name": "market-crawl-staging", "binding": "MARKET_CRAWL", "class_name": "MarketCrawl", "limits": { "steps": 10000 } }],
+      "d1_databases": [{ "binding": "DB", "database_name": "the-rebuild-market-staging", "database_id": "b4fe422a-642b-42af-9c4f-ea583ef1e9d3" }]
+    },
+    "production": {
+      "name": "the-rebuild-crawl",
+      "workers_dev": false,
+      "triggers": { "crons": [] },
+      "workflows": [{ "name": "market-crawl", "binding": "MARKET_CRAWL", "class_name": "MarketCrawl", "limits": { "steps": 10000 } }],
+      "d1_databases": [{ "binding": "DB", "database_name": "the-rebuild-market", "database_id": "fab18b64-362d-4092-a0c1-4072fdbc6e15" }]
+    }
+  }
+}

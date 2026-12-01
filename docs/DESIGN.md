@@ -101,6 +101,18 @@ Clicking any player row or pick chip forks the shown deal into a custom trade (y
 - The trade board template is split into shared sources in `rebuild/templates/`: `board.css`, `board_body.html`, `board.js` (reads its data from `window.__BOARD_DATA__`) and `board_weights.js`, with `trade_board.html` as the shell. `board.render` inlines them into one self-contained file; the website loads the same four files.
 - The weights logic lives in `rebuild/templates/board_weights.js`, inlined into the board at render time and tested with `node --test tests/board_weights.test.js` (newer Node versions do not accept a bare folder) and `py -3 -m unittest discover tests`.
 
+## Shared trade market
+
+The hosted site's *League trades* wider scopes and *Player market* view read one shared store of trades across Sleeper leagues, crawled once on Cloudflare instead of in each browser. The CLI board has neither.
+
+**Crawl.** `rebuild/crawler.py`, one async core with three hosts: CPython tests, the one-time laptop backfill (`web/scripts/backfill_market.py`, 5 years back), and the daily Cloudflare Workflow (`crawler/src/entry.py`, a Python Worker on a cron). It starts from a few seed leagues (the `SEEDS` secret, never in the repo) and discovers like `market.scan_step`: level by level from a seed's managers' leagues until 150 leagues are found, scope *format* keeping NFL leagues in the seed's format family (`league.same_family`) and scope *all* dynasty leagues of every other format, each followed back through `previous_league_id`. A discovery pool is reused for 7 days. Each day the Workflow re-reads every league-season not yet complete (its league object and transaction weeks 1, the previous and the current; a season that turned complete is read in full once, then frozen; a week that cannot be read leaves the stored trades alone), prices new trades, writes today's values and recomputes the lists. Sleeper pacing: 300 requests a minute on Cloudflare, 900 from a laptop.
+
+**Store.** D1 (`web/migrations/0001_market.sql`, staging and production each their own database). League-seasons with their format family key (`market.family_key`) and label; completed trades (Sleeper's transaction id) with every received piece and who sent it; no names or user ids. Completed trades are never changed or deleted.
+
+**Price.** Each trade is priced once at the DynastyProcess snapshot of its week in that league's own column (Superflex or 1QB), picks at the mid slot (`market.trade_ratios`). For every player a side got, the ratio is what the side gave over what it got (in a trade of three or more teams, what left that side). Players are skipped when FAAB is on that side, when the trade is from before the feed or has no pick rows when picks moved, or when the player was worth under 500 that week. A trade whose week's snapshot cannot be read stays unpriced and is tried again. The lists (`market_list`) are per format family and for all dynasty leagues: each player's median ratio over the last 2 years, weighted by recency (a trade's weight halves every 120 days), with how many trades it rests on.
+
+**API.** The site Worker (`web/src/api/`) answers `/api/*` from D1; every other path is the static site. `/api/trades` (scope, any of up to 20 players, season, paged), `/api/market` (Overrated: ratio at least 1.15 with 5+ trades; Underrated: at most 0.85), `/api/market/player`, `/api/players`. The board sends its own format family key, never its league id; other leagues come back by format label only and sides by letter.
+
 ## What it does not do
 
 - It does not model your league's trade market; values are one public market and the ladder is where to open.

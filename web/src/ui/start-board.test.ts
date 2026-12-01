@@ -173,4 +173,21 @@ describe("startBoard", () => {
     const again = [...main().querySelectorAll("a")].find((a) => a.textContent === "Try again")!;
     expect(again.getAttribute("href")).toBe("/board?league=42&team=Team+3");
   });
+
+  it("gives the board the market API for the league's format, then lets the worker go", async () => {
+    open("/board?league=42&team=Team+3");
+    const worker = stubWorker(() => ({
+      type: "report",
+      report: { league_id: "42", roster_id: 3, summary: { benchmark }, board_data: { league: "Synthetic", market_family: "12|sf|0.5|no|dyn" }, brief: "", notices: [] },
+    }));
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => (calls.push(url), new Response("[]", { status: 200 })));
+    startBoard(document, window, () => worker, sources);
+    await boardShown();
+    expect(worker.terminated).toBe(true);
+    const api = (window as unknown as { __MARKET__: { players(q: string): Promise<unknown> } }).__MARKET__;
+    expect(await api.players("bix")).toEqual([]);
+    expect(calls).toEqual(["/api/players?q=bix"]);
+    vi.unstubAllGlobals();
+  });
 });

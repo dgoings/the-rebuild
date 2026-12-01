@@ -1,6 +1,6 @@
 name: Deploy
 
-# Deploys the static site in web/ to Cloudflare Workers.
+# Deploys the site in web/ (static pages plus the /api/ Worker) and the market crawler in crawler/ to Cloudflare Workers.
 #   - A push to main that touches the site, the engine or the benchmarks it bundles deploys to staging.
 #   - A daily schedule deploys staging too, to refresh the player file and the snapshot index (web/scripts/build_data.py).
 #   - "Run workflow" deploys to the environment you pick.
@@ -15,6 +15,7 @@ on:
       - "web/**"
       - "rebuild/**"
       - "benchmarks/**"
+      - "crawler/**"
       - ".github/workflows/deploy.yml"
   schedule:
     - cron: "17 6 * * *"
@@ -84,6 +85,16 @@ jobs:
         if: steps.secrets.outputs.present == 'true'
         working-directory: web
         run: pnpm build
+      - name: Database schema
+        # The shared trade market's D1 schema (web/migrations). A token without D1 access warns instead of stopping the
+        # site's deploy; the API then answers from the schema already there.
+        if: steps.secrets.outputs.present == 'true'
+        working-directory: web
+        run: |
+          if [ "$TARGET" = production ]; then DB=the-rebuild-market; else DB=the-rebuild-market-staging; fi
+          if ! npx wrangler d1 migrations apply "$DB" --remote --env "$TARGET"; then
+            echo "::warning::Could not apply the market database's migrations to $DB."
+          fi
       - name: Deploy
         id: deploy
         if: steps.secrets.outputs.present == 'true'
@@ -94,6 +105,16 @@ jobs:
           workingDirectory: web
           packageManager: pnpm
           command: deploy --env ${{ env.TARGET }}
+      - name: Crawler
+        # The daily market crawl (crawler/). Its secrets, SEEDS and SITE, are set once per environment with
+        # `wrangler secret put`; they are not here. A failure warns: the site above is already live.
+        if: steps.secrets.outputs.present == 'true'
+        run: |
+          python3 crawler/build.py
+          cd crawler
+          if ! ../web/node_modules/.bin/wrangler deploy --env "$TARGET"; then
+            echo "::warning::The market crawler did not deploy to $TARGET."
+          fi
       - name: Site responds
         if: steps.secrets.outputs.present == 'true'
         working-directory: web
@@ -120,7 +141,7 @@ jobs:
             sleep 10
           done
           failed=0
-          for path in /board /data/players.json /data/snapshot_index.json /engine/engine.zip "/pyodide/$PYODIDE/pyodide.asm.wasm"; do
+          for path in /board "/api/players?q=pl" /data/players.json /data/snapshot_index.json /engine/engine.zip "/pyodide/$PYODIDE/pyodide.asm.wasm"; do
             code="$(curl --silent --output /dev/null --location --max-time 60 --write-out '%{http_code}' "$SITE_URL$path" || true)"
             echo "$code $path"
             if [ "$code" != 200 ]; then

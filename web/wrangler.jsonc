@@ -1,14 +1,30 @@
 {
-  // Static assets only: no Worker script and no account id. The account comes from
-  // CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in the shell or in CI secrets.
-  // Deploy with `wrangler deploy --env staging` or `--env production`.
+  // The static site plus a small Worker (src/api/worker.ts) that answers /api/* from the shared trade market in D1.
+  // No account id here: the account comes from CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in the shell or in CI
+  // secrets. Deploy with `wrangler deploy --env staging` or `--env production`; apply the database's schema first with
+  // `wrangler d1 migrations apply <database> --remote --env <env>`.
   "name": "the-rebuild",
+  "main": "src/api/worker.ts",
   "compatibility_date": "2026-11-01",
   // html_handling is left at its default, "auto-trailing-slash": /board serves board.html (and /board.html redirects
-  // to /board). An unknown path gets public/404.html with a 404 status.
-  "assets": { "directory": "./dist", "not_found_handling": "404-page" },
+  // to /board). An unknown path gets public/404.html with a 404 status. Only /api/* reaches the Worker first.
+  "assets": { "directory": "./dist", "not_found_handling": "404-page", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // Local `wrangler dev` uses a local copy of the staging database's schema.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "the-rebuild-market-staging", "database_id": "b4fe422a-642b-42af-9c4f-ea583ef1e9d3", "migrations_dir": "migrations" }
+  ],
   "env": {
-    "staging": { "name": "the-rebuild-staging" },
-    "production": { "name": "the-rebuild" }
+    "staging": {
+      "name": "the-rebuild-staging",
+      "d1_databases": [
+        { "binding": "DB", "database_name": "the-rebuild-market-staging", "database_id": "b4fe422a-642b-42af-9c4f-ea583ef1e9d3", "migrations_dir": "migrations" }
+      ]
+    },
+    "production": {
+      "name": "the-rebuild",
+      "d1_databases": [
+        { "binding": "DB", "database_name": "the-rebuild-market", "database_id": "fab18b64-362d-4092-a0c1-4072fdbc6e15", "migrations_dir": "migrations" }
+      ]
+    }
   }
 }

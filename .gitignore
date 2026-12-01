@@ -14,3 +14,6 @@ web/.wrangler/
 web/public/engine/
 web/public/pyodide/
 web/public/data/
+
+crawler/src/rebuild/
+out-backfill.log

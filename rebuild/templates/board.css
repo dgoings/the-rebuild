@@ -325,3 +325,32 @@ h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;letter-spacing:.0
 @media (max-width:620px){.tside + .tside{border-left:0;border-top:1px solid var(--line)}}
 [hidden]{display:none !important}
 @media (prefers-reduced-motion:no-preference){.row,.chip{transition:box-shadow .15s,background .15s}}
+/* Player market (hosted site only) */
+/* the label takes the row's room (300px to start, at most 440px) and the input fills it, so the progress line sits beside or below it, never under it */
+#market .ctl label,#history .ctl label.pq{flex:1 1 300px;max-width:440px}
+#market .ctl input,#history .ctl input{flex:1 1 auto;width:100%;min-width:0;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px 9px;font:500 16px var(--body)}
+@media (min-width:720px){#market .ctl input,#history .ctl input{padding:6px 9px;font-size:13px}}
+#market .ctl input:focus-visible,#history .ctl input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mkt-head{margin-top:14px}
+.mkt-head h3{font:700 20px var(--display);text-transform:uppercase}.mkt-head h3 small{color:var(--muted);font-size:13px;margin-left:6px}
+.mkt-num{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-top:6px;font-variant-numeric:tabular-nums}
+.mkt-num b{font:700 26px var(--display)}.mkt-num .good{color:var(--recv);font-weight:700}.mkt-num .bad{color:var(--send);font-weight:700}.mkt-num .mid{color:var(--muted)}
+.mkt-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+/* League trades: player chips, the scope switch, other leagues' trades */
+.pchips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.pchip{appearance:none;border:1px solid var(--accent);background:var(--panel);color:var(--fg);border-radius:999px;padding:6px 10px;font:500 13px var(--body);cursor:pointer}
+.pchip span{color:var(--muted);margin-left:2px}
+.pchip:hover span{color:var(--send)}
+.scopes{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.scope{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:6px;padding:8px 12px;font:700 12px var(--display);letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+.scope[aria-pressed="true"]{border-color:var(--accent);color:var(--fg)}
+.pchip:focus-visible,.scope:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tcard.other{border-style:dashed}
+#history [data-more]{margin-top:12px}
+/* Player market: the Overrated and Underrated lists */
+#market .scopes{margin-top:10px}
+.mkt-list{margin-top:18px}
+.mkt-list h3{font:700 16px var(--display);text-transform:uppercase;margin-bottom:6px}
+.mkt-list h3 small{color:var(--muted);font:500 12px var(--body);text-transform:none;margin-left:6px}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 8px;font-size:12px;white-space:nowrap}
+.tag.mine{border-color:var(--accent);color:var(--accent)}

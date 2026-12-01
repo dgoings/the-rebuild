@@ -247,6 +247,10 @@ class BuildReportTest(unittest.TestCase):
         self.assertEqual(set(stages), {"league", "assets", "grade", "ledger", "deals", "three_team_deals", "trade_history"})
         json.dumps(stages)
 
+    def test_board_data_has_market_family(self):
+        r = engine.build_report(synth_league.make_inputs(), "Team 3", log=QUIET)
+        self.assertRegex(r["board_data"]["market_family"], r"^\d+\|(sf|1qb)\|[\d.]+\|(tep|no)\|(dyn|keep|red)$")
+
     def test_no_trades_and_no_snapshot_index(self):
         r = engine.build_report(synth_league.make_inputs(trades=False), "Team 3", log=QUIET)
         self.assertIsNone(r["board_data"]["trade_history"])

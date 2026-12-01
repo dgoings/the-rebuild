@@ -6,6 +6,7 @@ import weightsJs from "../../../rebuild/templates/board_weights.js?raw";
 import { createEngine, type WorkerLike } from "../engine/client";
 import type { RunResult } from "../report/run";
 import { validLeagueId } from "./form";
+import { marketApi, type MarketApi } from "./market-api";
 
 export type BoardSources = { css: string; body: string; weightsJs: string; boardJs: string };
 
@@ -134,6 +135,9 @@ export function startBoard(
     .report({ ...query, ...(fresh ? { fresh: true } : {}) }, step)
     .then((report) => {
       worker.terminate();
+      // The trade market comes from the site's API, for this league's format family (board.js: window.__MARKET__).
+      const family = report.board_data.market_family;
+      if (typeof family === "string") (win as unknown as { __MARKET__: MarketApi }).__MARKET__ = marketApi(win.fetch.bind(win), family);
       mountBoard(doc, sources, report.board_data);
       const notices = boardNotices(report);
       if (notices.length) doc.body.prepend(noticeList(doc, notices));
