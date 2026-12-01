@@ -1,16 +1,15 @@
 """The player market: what a player fetches this week, read from trades across many Sleeper leagues.
 
 Each league-season is reduced to its completed trades (`reduce_season`): dates, the league's format, the pieces that
-moved and who sent them, with no names or user ids. A player is priced from those (`price_player`): for every trade
-that brought him to a side, that side's ratio is what it gave over what it got, both at the DynastyProcess values of
-the trade's week in that league's own format (Superflex or 1QB column). The ratios are combined as a recency-weighted
-median and carried onto today's value in the owner's format. Pure functions: no network, disk or clock."""
+moved and who sent them, with no names or user ids. Each trade is priced (`trade_ratios`): for every player that
+came to a side, that side's ratio is what it gave over what it got, both at the DynastyProcess values of the trade's
+week in that league's own format (Superflex or 1QB column). rebuild/crawler.py stores the ratios and combines them as
+a recency-weighted median (`weighted_median`). Pure functions: no network, disk or clock."""
 import datetime as dt
 import json
 
 from .league import fmt_of, same_family
-from .trade_history import player_name, player_value, snapshot_for, snapshot_values
-from .values import Values
+from .trade_history import player_value
 
 TARGET_LEAGUES = 150       # leagues (lineages) a scan looks for, per scope
 FEW_TRADES = 5             # under this many trades the headline says it is a rough read
@@ -74,36 +73,6 @@ def reduce_season(league, weeks):
 
 
 # ------------------------------------------------------------------ one player, priced
-def _when(ms):
-    return dt.datetime.fromtimestamp(ms / 1000, tz=dt.timezone.utc)
-
-
-def _in_window(created_ms, now, years):
-    when = _when(created_ms)
-    return now - dt.timedelta(days=years * 365.25) <= when <= now
-
-
-def _his_trades(seasons, pid, now, years):
-    """(season record, trade, receiving roster id) for every trade in the window that brought `pid` to a side."""
-    for s in seasons:
-        for t in s["trades"]:
-            if not _in_window(t["created"], now, years):
-                continue
-            for rid, side in t["sides"].items():
-                if any(g.get("p") == pid for g in side["gets"]):
-                    yield s, t, rid
-
-
-def needed_snapshot_shas(seasons, index, pid, now, years):
-    """Snapshot shas `price_player` reads for `pid`, in first-use order."""
-    out = []
-    for _, t, _ in _his_trades(seasons, pid, now, years):
-        sd = snapshot_for(index, _when(t["created"]))
-        if sd and sd[1] not in out:
-            out.append(sd[1])
-    return out
-
-
 def weighted_median(pairs):
     """The value at which the cumulative weight first reaches half the total, `pairs` being (value, weight)."""
     pairs = sorted(pairs)
@@ -155,53 +124,6 @@ def trade_ratios(s, t, pdb, then):
     return values, ratios, skipped
 
 
-def price_player(seasons, own_lids, pdb, values_now, index, snapshots, pid, now, years):
-    """What `pid` fetches this week, from the reduced `seasons`. `own_lids` are the owner's league's season ids
-    (their rows read "your league"); `values_now` is today's feed in the owner's format; `index` and `snapshots`
-    (sha -> CSV text) price each trade at its week; `now` is an aware UTC datetime."""
-    cache = {}
-
-    def then_values(sha, date, superflex):
-        if (sha, superflex) not in cache:
-            cache[(sha, superflex)] = snapshot_values(snapshots[sha], superflex, date)
-        return cache[(sha, superflex)]
-
-    def label(g):
-        return player_name(pdb, g["p"]) if "p" in g else f"{g['pk'][0]} R{g['pk'][1]}"
-
-    rows, skipped = [], 0
-    for s, t, rid in _his_trades(seasons, pid, now, years):
-        when = _when(t["created"])
-        sd = snapshot_for(index, when)
-        then = then_values(sd[1], sd[0], s["fmt"]["superflex"]) if sd and sd[1] in snapshots else None
-        _, ratios, _ = trade_ratios(s, t, pdb, then)
-        ratio = next((r for r_rid, p, r in ratios if r_rid == rid and p == pid), None)
-        if ratio is None:
-            skipped += 1
-            continue
-        side = t["sides"][rid]
-        if len(t["sides"]) > 2:
-            gave_items = [g for x in t["sides"].values() for g in x["gets"] if g["from"] == rid]
-        else:
-            gave_items = [g for r, x in t["sides"].items() if r != rid for g in x["gets"]]
-        age = (now - when).total_seconds() / 86400
-        rows.append({"date": when.strftime("%Y-%m-%d"), "where": "your league" if s["lid"] in own_lids else s["fmt"]["label"],
-                     "got": [label(g) for g in side["gets"]], "gave": [label(g) for g in gave_items],
-                     "ratio": round(ratio, 2), "weight": round(0.5 ** (age / HALF_LIFE_DAYS), 4), "_t": t["created"]})
-    rows.sort(key=lambda r: r["_t"], reverse=True)
-    for r in rows:
-        del r["_t"]
-    dp_now = player_value(values_now, pdb, pid)
-    n = len(rows)
-    fetch = gap = None
-    if n and dp_now:
-        fetch = round(dp_now * weighted_median([(r["ratio"], r["weight"]) for r in rows]))
-        gap = round((fetch / dp_now - 1) * 100)
-    p = pdb.get(pid) or {}
-    return {"pid": pid, "name": player_name(pdb, pid), "pos": p.get("position") or "?", "dp_now": dp_now, "fetch": fetch,
-            "gap_pct": gap, "n": n, "few": n < FEW_TRADES, "skipped": skipped, "rows": rows}
-
-
 # ------------------------------------------------------------------ the scan, one step at a time
 # The browser runs the scan as a loop: each step reads what has been fetched so far through `lookup` and names the
 # keys it still lacks. `lookup(key)` is the text of a resolved key, the literal text "null" for a key the browser
@@ -231,14 +153,6 @@ class Keys:
                 self.missing.append(key)
             return _MISSING
         return None if text == "null" else json.loads(text)
-
-    def text(self, key):
-        """The raw text of a key (a CSV), None when absent, or _MISSING."""
-        text = self._lookup(key)
-        if text is None:
-            self.get(key)
-            return _MISSING
-        return None if text == "null" else text
 
     def full(self):
         return len(self.missing) >= MAX_KEYS
@@ -376,44 +290,3 @@ def scan_step(lookup, league_id, scope, years, season_now):
     complete = complete and not keys.missing
     store[f"market/seasons/{scope}"] = {"lids": [lid for lid, _ in seasons], "own": own_lids, "complete": complete}
     return finish(reduced, store)
-
-
-# ------------------------------------------------------------------ one player, from what the scan stored
-def player_lookup(lookup, league_id, pid, scope, years, now):
-    """{"missing": keys} while keys are still unresolved, then {"ok": True, "result": price_player's result plus
-    "partial" (the market is still being built, or part of it could not be read) and "leagues" (leagues in the
-    market)}, or {"ok": False, "message"}. Scope "all" reads both pools."""
-    keys = Keys(lookup)
-    own = keys.get(f"league/{league_id}")
-    pdb = keys.get("players")
-    values_csv = keys.text("values_csv")
-    index = keys.get("snapshot_index")
-    scopes = ["format", "all"] if scope == "all" else ["format"]
-    lists = [keys.get(f"market/seasons/{sc}") for sc in scopes]
-    pools = [keys.get(f"market/pool/{sc}") for sc in scopes]
-    if keys.missing:
-        return {"missing": keys.missing[:MAX_KEYS]}
-    if not own:
-        return {"ok": False, "message": f"League {league_id} was not found on Sleeper."}
-    if not values_csv:
-        return {"ok": False, "message": "Could not load today's values."}
-    lids, own_lids = [], set()
-    for x in lists:
-        for lid in (x or {}).get("lids") or []:
-            if lid not in lids:
-                lids.append(lid)
-        own_lids.update((x or {}).get("own") or [])
-    records = [keys.get(f"market/season/{lid}") for lid in lids]
-    if keys.missing:
-        return {"missing": keys.missing[:MAX_KEYS]}
-    seasons = [r for r in records if r]
-    shas = needed_snapshot_shas(seasons, index or [], pid, now, years)
-    texts = {sha: keys.text(f"snapshot/{sha}") for sha in shas}
-    if keys.missing:
-        return {"missing": keys.missing[:MAX_KEYS]}
-    values_now = Values.from_csv(values_csv, fmt_of(own)["superflex"])
-    result = price_player(seasons, own_lids, pdb or {}, values_now, index or [], {k: v for k, v in texts.items() if v},
-                          pid, now, years)
-    partial = (any(x is None or not x.get("complete") for x in lists) or any(r is None for r in records))
-    result.update({"partial": bool(partial), "leagues": len({lid for p in pools for lid in (p or {}).get("lids") or []})})
-    return {"ok": True, "result": result}

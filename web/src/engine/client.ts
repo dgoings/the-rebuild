@@ -1,5 +1,4 @@
 import type { EngineRequest, EngineResponse, ReportRequest } from "./protocol";
-import type { MarketPlayerRequest, MarketProgress, MarketResult, MarketScanRequest } from "../report/market";
 import type { RunResult } from "../report/run";
 
 export interface WorkerLike {
@@ -21,17 +20,12 @@ type Pending = {
   resolve: (res: EngineResponse) => void;
   reject: (err: Error) => void;
   onProgress?: (line: string) => void;
-  onMarket?: (p: MarketProgress) => void;
 };
 
-export type EngineClient = {
+export function createEngine(worker: WorkerLike): {
   ping(): Promise<string>;
   report(req: ReportRequest, onProgress: (line: string) => void): Promise<RunResult>;
-  marketScan(req: MarketScanRequest, onProgress: (p: MarketProgress) => void): Promise<MarketProgress>;
-  marketPlayer(req: MarketPlayerRequest): Promise<MarketResult>;
-};
-
-export function createEngine(worker: WorkerLike): EngineClient {
+} {
   let nextId = 1;
   const pending = new Map<number, Pending>();
 
@@ -41,10 +35,6 @@ export function createEngine(worker: WorkerLike): EngineClient {
     if (!entry) return;
     if (res.type === "progress") {
       entry.onProgress?.(res.line);
-      return;
-    }
-    if (res.type === "market-progress") {
-      entry.onMarket?.(res.progress);
       return;
     }
     pending.delete(res.id);
@@ -58,9 +48,9 @@ export function createEngine(worker: WorkerLike): EngineClient {
     pending.clear();
   });
 
-  const send = (req: EngineRequest, onProgress?: (line: string) => void, onMarket?: (p: MarketProgress) => void) =>
+  const send = (req: EngineRequest, onProgress?: (line: string) => void) =>
     new Promise<EngineResponse>((resolve, reject) => {
-      pending.set(req.id, { resolve, reject, ...(onProgress ? { onProgress } : {}), ...(onMarket ? { onMarket } : {}) });
+      pending.set(req.id, { resolve, reject, ...(onProgress ? { onProgress } : {}) });
       worker.postMessage(req);
     });
 
@@ -76,16 +66,6 @@ export function createEngine(worker: WorkerLike): EngineClient {
       const res = await send({ id: nextId++, type: "report", ...req }, onProgress);
       if (res.type !== "report") throw unexpected(res);
       return res.report;
-    },
-    async marketScan(req, onProgress) {
-      const res = await send({ id: nextId++, type: "market-scan", ...req }, undefined, onProgress);
-      if (res.type !== "market-scanned") throw unexpected(res);
-      return res.progress;
-    },
-    async marketPlayer(req) {
-      const res = await send({ id: nextId++, type: "market-player", ...req });
-      if (res.type !== "market-player") throw unexpected(res);
-      return res.result;
     },
   };
 }

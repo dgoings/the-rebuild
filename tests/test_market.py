@@ -51,92 +51,54 @@ class ReduceTest(unittest.TestCase):
 
 
 class PriceTest(unittest.TestCase):
-    def price(self, seasons, pid="1001", now_rows=None, snaps=None, own=(), years=2):
-        index, texts = snaps or index_and_snapshots((ago(400), {"Player Bix|RB": 4000, "Player Cod|WR": 4400}, None))
-        values_now = Values.from_csv(mf.values_csv(now_rows or {"Player Bix|RB": 5000}), True)
-        return market.price_player(seasons, set(own), PDB, values_now, index, texts, pid, NOW, years)
+    """trade_ratios: one trade priced at its week's values."""
+
+    def ratios(self, t, rows=None, picks=None, superflex=True, **kw):
+        rows = rows or {"Player Bix|RB": 4000, "Player Cod|WR": 4400}
+        then = trade_history.snapshot_values(mf.values_csv(rows, superflex=superflex, picks=picks), superflex, "2026-08-12")
+        s = season("L1", [t], superflex=superflex, **kw)
+        return market.trade_ratios(s, s["trades"][0], PDB, then)
+
+    def of(self, ratios, pid):
+        return next(round(r, 2) for _, p, r in ratios if p == pid)
 
     def test_ratio_is_what_the_side_gave_over_what_it_got(self):
-        r = self.price([season("L1", [mf.trade(ago(10), {1: ["1001"], 2: ["1002"]})])])
-        self.assertEqual(r["rows"][0]["ratio"], 1.1)
-        self.assertEqual((r["dp_now"], r["fetch"], r["gap_pct"], r["n"]), (5000, 5500, 10, 1))
-        self.assertEqual(r["rows"][0]["got"], ["Player Bix"])
-        self.assertEqual(r["rows"][0]["gave"], ["Player Cod"])
+        values, ratios, skipped = self.ratios(mf.trade(ago(10), {1: ["1001"], 2: ["1002"]}))
+        self.assertEqual((self.of(ratios, "1001"), self.of(ratios, "1002"), skipped), (1.1, 0.91, 0))
+        self.assertEqual(sorted(values.values()), [4000, 4400])
 
     def test_haul_shares_one_ratio(self):
-        snaps = index_and_snapshots((ago(400), {"Player Bix|RB": 3000, "Player Dap|WR": 1000, "Player Cod|WR": 5000}, None))
-        r = self.price([season("L1", [mf.trade(ago(10), {1: ["1001", "1003"], 2: ["1002"]})])], snaps=snaps)
-        self.assertEqual(r["rows"][0]["ratio"], 1.25)
+        rows = {"Player Bix|RB": 3000, "Player Dap|WR": 1000, "Player Cod|WR": 5000}
+        _, ratios, _ = self.ratios(mf.trade(ago(10), {1: ["1001", "1003"], 2: ["1002"]}), rows)
+        self.assertEqual((self.of(ratios, "1001"), self.of(ratios, "1003")), (1.25, 1.25))
 
-    def test_weighted_median_favors_recent(self):
-        rows = {"Player Bix|RB": 1000, "Player Cod|WR": 1500, "Player Dap|WR": 1400, "Player Fem|TE": 500, "Player Gul|QB": 600}
-        snaps = index_and_snapshots((ago(900), rows, None))
-        # weights 0.84 (1.5), 0.97 (1.4), 0.03 (0.5), 0.02 (0.6): the half-way weight falls on 1.4
-        trades = [mf.trade(ago(30), {1: ["1001"], 2: ["1002"]}, tid="a"), mf.trade(ago(5), {1: ["1001"], 2: ["1003"]}, tid="b"),
-                  mf.trade(ago(600), {1: ["1001"], 2: ["1004"]}, tid="c"), mf.trade(ago(700), {1: ["1001"], 2: ["1005"]}, tid="d")]
-        r = self.price([season("L1", trades)], snaps=snaps, now_rows={"Player Bix|RB": 1000}, years=5)
-        self.assertEqual(r["n"], 4)
-        self.assertEqual(r["fetch"], 1400)
-        old = next(x for x in r["rows"] if x["ratio"] == 0.5)
-        self.assertAlmostEqual(old["weight"], 0.5 ** (600 / 120), places=3)
-        self.assertEqual([x["date"] for x in r["rows"]], sorted((x["date"] for x in r["rows"]), reverse=True))
+    def test_skips_unpriceable_players(self):
+        cheap = {"Player Bix|RB": 4000, "Player Cod|WR": 4400, "Player Dap|WR": 400}
+        self.assertEqual(self.ratios(mf.trade(ago(10), {1: ["1003"], 2: ["1002"]}), cheap)[1:], ([("2", "1002", 400 / 4400)], 1))
+        _, ratios, skipped = self.ratios(mf.trade(ago(10), {1: ["1001"], 2: ["1002"]}, faab=[(1, 2, 10)]))
+        self.assertEqual(([p for _, p, _ in ratios], skipped), ([], 2))   # FAAB marks both sides of the deal
+        self.assertEqual(self.ratios(mf.trade(ago(10), {1: ["1001"], 2: [(2027, 1, 1)]}))[1:], ([], 1))
 
-    def test_skips_unpriceable_trades(self):
-        snaps = index_and_snapshots((ago(100), {"Player Bix|RB": 4000, "Player Cod|WR": 4400, "Player Dap|WR": 400}, None))
-        trades = [mf.trade(ago(200), {1: ["1001"], 2: ["1002"]}, tid="before-feed"),
-                  mf.trade(ago(50), {1: ["1001"], 2: [(2027, 1, 1)]}, tid="pick-no-rows"),
-                  mf.trade(ago(40), {1: ["1001"], 2: ["1002"]}, faab=[(1, 2, 10)], tid="faab"),
-                  mf.trade(ago(30), {1: ["1003"], 2: ["1002"]}, tid="cheap")]
-        self.assertEqual(self.price([season("L1", trades)], snaps=snaps)["skipped"], 3)
-        r = self.price([season("L1", trades)], pid="1003", snaps=snaps)
-        self.assertEqual((r["n"], r["skipped"]), (0, 1))
+    def test_no_snapshot_skips_the_trade(self):
+        s = season("L1", [mf.trade(ago(10), {1: ["1001"], 2: ["1002"]})])
+        self.assertEqual(market.trade_ratios(s, s["trades"][0], PDB, None), ({}, [], 2))
 
     def test_picks_are_priced_at_the_mid_slot(self):
-        snaps = index_and_snapshots((ago(100), {"Player Bix|RB": 4000}, {"2027 Mid 1st": 4800, "2027 1st": 4000}))
-        r = self.price([season("L1", [mf.trade(ago(10), {1: ["1001"], 2: [(2027, 1, 2)]})])], snaps=snaps)
-        self.assertEqual(r["rows"][0]["ratio"], 1.2)
-        self.assertEqual(r["rows"][0]["gave"], ["2027 R1"])
-
-    def test_years_window(self):
-        trades = [mf.trade(ago(500), {1: ["1001"], 2: ["1002"]}, tid="a"), mf.trade(ago(900), {1: ["1001"], 2: ["1002"]}, tid="b")]
-        snaps = index_and_snapshots((ago(1000), {"Player Bix|RB": 4000, "Player Cod|WR": 4400}, None))
-        self.assertEqual(self.price([season("L1", trades, year=2024)], snaps=snaps)["n"], 1)
-        self.assertEqual(self.price([season("L1", trades, year=2024)], snaps=snaps, years=5)["n"], 2)
+        _, ratios, _ = self.ratios(mf.trade(ago(10), {1: ["1001"], 2: [(2027, 1, 2)]}), {"Player Bix|RB": 4000},
+                                   picks={"2027 Mid 1st": 4800, "2027 1st": 4000})
+        self.assertEqual(self.of(ratios, "1001"), 1.2)
 
     def test_three_team_gave_is_what_left_R(self):
         rows = {"Player Bix|RB": 4000, "Player Cod|WR": 2000, "Player Dap|WR": 3000, "Player Fem|TE": 9000}
-        snaps = index_and_snapshots((ago(100), rows, None))
         t = mf.trade(ago(10), {1: [("1001", 2)], 2: [("1002", 1), ("1004", 3)], 3: [("1003", 1)]})
-        r = self.price([season("L1", [t])], snaps=snaps)
-        self.assertEqual(r["rows"][0]["ratio"], round((2000 + 3000) / 4000, 2))
-
-    def test_own_league_rows_say_your_league(self):
-        s = season("L1", [mf.trade(ago(10), {1: ["1001"], 2: ["1002"]})])
-        self.assertEqual(self.price([s], own=["L1"])["rows"][0]["where"], "your league")
-        self.assertEqual(self.price([s])["rows"][0]["where"], "12T SF 0.5PPR")
+        self.assertEqual(self.of(self.ratios(t, rows)[1], "1001"), round((2000 + 3000) / 4000, 2))
 
     def test_other_formats_use_their_own_column(self):
-        rows = {"Player Bix|RB": 4000, "Player Cod|WR": 4400}
-        index, texts = index_and_snapshots((ago(100), rows, None))
-        sha = index[0][1]
-        texts[sha] = mf.values_csv(rows, superflex=False, date="2026-08-12")   # 2QB column all 1s
-        r = self.price([season("L1", [mf.trade(ago(10), {1: ["1001"], 2: ["1002"]})], superflex=False)], snaps=(index, texts))
-        self.assertEqual(r["rows"][0]["ratio"], 1.1)
+        _, ratios, _ = self.ratios(mf.trade(ago(10), {1: ["1001"], 2: ["1002"]}), superflex=False)
+        self.assertEqual(self.of(ratios, "1001"), 1.1)
 
-    def test_no_trades(self):
-        r = self.price([season("L1", [])])
-        self.assertEqual((r["n"], r["few"], r["fetch"], r["gap_pct"], r["rows"]), (0, True, None, None, []))
-        self.assertEqual((r["name"], r["pos"]), ("Player Bix", "RB"))
-
-    def test_few_flag(self):
-        mk = lambda k: [mf.trade(ago(10 + i), {1: ["1001"], 2: ["1002"]}, tid=str(i)) for i in range(k)]  # noqa: E731
-        self.assertTrue(self.price([season("L1", mk(4))])["few"])
-        self.assertFalse(self.price([season("L1", mk(5))])["few"])
-
-    def test_needed_snapshot_shas(self):
-        index, _ = index_and_snapshots((ago(300), {}, None), (ago(100), {}, None), (ago(5), {}, None))
-        s = season("L1", [mf.trade(ago(50), {1: ["1001"], 2: ["1002"]}), mf.trade(ago(60), {1: ["1003"], 2: ["1002"]})])
-        self.assertEqual(market.needed_snapshot_shas([s], index, "1001", NOW, 2), [index[1][1]])
+    def test_weighted_median_favors_heavy_weights(self):
+        self.assertEqual(market.weighted_median([(1.5, 0.84), (1.4, 0.97), (0.5, 0.03), (0.6, 0.02)]), 1.4)
 
 
 class ScanTest(unittest.TestCase):

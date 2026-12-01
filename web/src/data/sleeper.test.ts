@@ -108,29 +108,3 @@ describe("Sleeper.text", () => {
     expect(results.map((r) => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
   });
 });
-
-describe("Sleeper perMinute", () => {
-  it("spaces request starts by perMinute", async () => {
-    let clock = 0;
-    const starts: number[] = [];
-    const fake = (async () => {
-      starts.push(clock);
-      return new Response("[]", { status: 200 });
-    }) as unknown as typeof fetch;
-    // each sleeper wakes at its own target time, in order
-    const sleep = async (ms: number) => {
-      const target = clock + ms;
-      await new Promise((r) => setTimeout(r, ms / 100));
-      clock = Math.max(clock, target);
-    };
-    const api = createSleeper({ fetch: fake, perMinute: 60, now: () => clock, sleep });
-    await Promise.all([api.text("a"), api.text("b"), api.text("c")]);
-    expect(starts).toEqual([0, 1000, 2000]);
-  });
-  it("does not wait without perMinute", async () => {
-    const s = sleeps();
-    const api = createSleeper({ fetch: scripted([200]).fake, sleep: s.sleep });
-    await Promise.all([api.text("a"), api.text("b")]);
-    expect(s.waits).toEqual([]);
-  });
-});

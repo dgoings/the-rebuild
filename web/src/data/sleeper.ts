@@ -25,18 +25,11 @@ export function createSleeper(opts: {
   timeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
   onCall?: (done: number) => void;
-  /** At most this many request starts a minute (each start waits its turn); unlimited when absent. */
-  perMinute?: number;
-  /** Milliseconds now, for the perMinute spacing. Default Date.now. */
-  now?: () => number;
 }): Sleeper {
   const cap = opts.concurrency ?? 8;
   const attempts = opts.retries ?? 4;
   const timeoutMs = opts.timeoutMs ?? 30000;
   const sleep = opts.sleep ?? defaultSleep;
-  const gap = opts.perMinute ? 60000 / opts.perMinute : 0;
-  const clock = opts.now ?? Date.now;
-  let nextStart = 0;
   let inFlight = 0;
   let finished = 0;
   const waiting: Array<() => void> = [];
@@ -56,17 +49,7 @@ export function createSleeper(opts: {
   };
 
   /** One request, aborted if it (or reading its body) takes longer than timeoutMs. */
-  /** Waits for this request's turn under perMinute: turns are handed out in order, `gap` ms apart. */
-  const turn = async () => {
-    if (!gap) return;
-    const t = clock();
-    const mine = Math.max(t, nextStart);
-    nextStart = mine + gap;
-    if (mine > t) await sleep(mine - t);
-  };
-
   const attempt = async (path: string): Promise<{ status: number; body: string }> => {
-    await turn();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {

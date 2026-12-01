@@ -25,42 +25,7 @@ export type BuildResult =
   | { ok: true; report: Report }
   | { ok: false; kind: "league" | "team" | "inputs" | "engine"; message: string };
 
-export type MarketScope = "format" | "all";
-/** What Python's market functions answer (rebuild/market.py), parsed but not reshaped. */
-export type PyMarketProgress = { found: number; target: number; seasons_done: number; seasons_total: number; phase: string };
-export type PyMarketStep = {
-  missing: string[];
-  reduced: Record<string, { status: string } & Record<string, unknown>>;
-  store: Record<string, unknown>;
-  done: boolean;
-  progress: PyMarketProgress;
-};
-export type PyMarketRow = { date: string; where: string; got: string[]; gave: string[]; ratio: number; weight: number };
-export type PyMarketResult = {
-  pid: string;
-  name: string;
-  pos: string;
-  dp_now: number;
-  fetch: number | null;
-  gap_pct: number | null;
-  n: number;
-  few: boolean;
-  skipped: number;
-  partial: boolean;
-  leagues: number;
-  rows: PyMarketRow[];
-};
-export type PyMarketReply = { missing: string[] } | { ok: true; result: PyMarketResult } | { ok: false; message: string };
-
 export interface Engine {
-  /** One step of the market scan. Unlike plan and build, the lookup answers the text "null" for a key it tried and
-   * found absent, and undefined only for a key not tried yet. */
-  marketPlan(lookup: Lookup, req: { leagueId: string; scope: MarketScope; years: number; season: number }): PyMarketStep;
-  /** One player's market, with the same lookup rule as marketPlan; `now` is ISO 8601. */
-  marketPlayer(
-    lookup: Lookup,
-    req: { leagueId: string; playerId: string; scope: MarketScope; years: number; now: string },
-  ): PyMarketReply;
   plan(lookup: Lookup, leagueId: string): Plan;
   build(lookup: Lookup, leagueId: string, team: string, runAt: string, log: (line: string) => void): BuildResult;
   /** Names in Python's sys.modules; lets a test check that numpy and requests never load. */
@@ -90,8 +55,6 @@ web_api.BENCHMARK_DIR = "/engine/benchmarks"
   const api = pyodide.pyimport("rebuild.web_api");
   const pyPlan = api.plan;
   const pyBuild = api.build;
-  const pyMarketPlan = api.market_plan;
-  const pyMarketPlayer = api.market_player;
   const sysModules = pyodide.pyimport("sys").modules;
 
   // Per call, Python receives the lookup and log as JsProxies it releases when the call returns; keys and log lines
@@ -102,20 +65,6 @@ web_api.BENCHMARK_DIR = "/engine/benchmarks"
     plan: (lookup, leagueId) => JSON.parse(pyPlan(missingAsUndefined(lookup), leagueId) as string) as Plan,
     build: (lookup, leagueId, team, runAt, log) =>
       JSON.parse(pyBuild(missingAsUndefined(lookup), leagueId, team, runAt, log) as string) as BuildResult,
-    marketPlan: (lookup, req) =>
-      JSON.parse(
-        pyMarketPlan(
-          missingAsUndefined(lookup),
-          JSON.stringify({ league_id: req.leagueId, scope: req.scope, years: req.years, season: req.season }),
-        ) as string,
-      ) as PyMarketStep,
-    marketPlayer: (lookup, req) =>
-      JSON.parse(
-        pyMarketPlayer(
-          missingAsUndefined(lookup),
-          JSON.stringify({ league_id: req.leagueId, player_id: req.playerId, scope: req.scope, years: req.years, now: req.now }),
-        ) as string,
-      ) as PyMarketReply,
     loadedModules: () => {
       const keys = sysModules.keys();
       try {

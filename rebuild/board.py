@@ -6,6 +6,8 @@ import re
 from collections import defaultdict
 
 from .grade import SELL_AGE
+from .league import fmt_of
+from .market import family_key
 from .metrics import TH
 
 TEMPLATES = os.path.join(os.path.dirname(__file__), "templates")
@@ -83,7 +85,7 @@ def board_data(league, values, g, assets, deals, call_text, trade_history=None, 
             f"against his rank by value, among rostered players with {SIGNAL_MIN_GP}+ games (+ produces better than priced). BUY LOW: under the position's sell age "
             f"(QB {SELL_AGE['QB']}, RB {SELL_AGE['RB']}, WR {SELL_AGE['WR']}, TE {SELL_AGE['TE']}), startable, producing at least twice as well as priced. "
             f"SELL HIGH: at or past the sell age, priced at least twice as well as producing, worth {SIGNAL_SELL_VALUE}+, not on IR.")
-    return {"league": league.lg.get("name"), "league_id": league.id, "season": league.season, "week": league.week, "asof": values.asof,
+    return {"league": league.lg.get("name"), "league_id": league.id, "market_family": family_key(fmt_of(league.lg)), "season": league.season, "week": league.week, "asof": values.asof,
             "me_rid": g["team"]["rid"], "me_uid": league.roster(g["team"]["rid"]).get("owner_id"), "trade_history": trade_history, "multi": multi or [], "mode": g["mode"], "reasons": g["reasons"], "call_text": call_text, "pick_seasons": league.pick_seasons,
             "slots": [x for x in (league.lg.get("roster_positions") or []) if x not in ("BN", "IR", "TAXI")],
             "teams": teams, "ledger": ledger, "deals": [deal_json(d) for d in deals], "note": note}

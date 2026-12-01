@@ -174,49 +174,20 @@ describe("startBoard", () => {
     expect(again.getAttribute("href")).toBe("/board?league=42&team=Team+3");
   });
 
-  it("keeps the worker after the board mounts and starts the format scan", async () => {
+  it("gives the board the market API for the league's format, then lets the worker go", async () => {
     open("/board?league=42&team=Team+3");
-    const worker = stubWorker((req) =>
-      req.type === "report"
-        ? { type: "report", report: { league_id: "42", roster_id: 3, summary: { benchmark }, board_data: { league: "Synthetic" }, brief: "", notices: [] } }
-        : { type: "market-scanned", progress: { found: 3, target: 150, seasonsDone: 6, seasonsTotal: 6, phase: "trades" } },
-    );
+    const worker = stubWorker(() => ({
+      type: "report",
+      report: { league_id: "42", roster_id: 3, summary: { benchmark }, board_data: { league: "Synthetic", market_family: "12|sf|0.5|no|dyn" }, brief: "", notices: [] },
+    }));
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => (calls.push(url), new Response("[]", { status: 200 })));
     startBoard(document, window, () => worker, sources);
     await boardShown();
-    await vi.waitFor(() => expect(worker.posted.map((r) => r.type)).toEqual(["report", "market-scan"]));
-    expect(worker.posted[1]).toEqual({ id: 2, type: "market-scan", leagueId: "42", scope: "format", years: 2 });
-    expect(worker.terminated).toBe(false);
-    const bridge = (window as unknown as { __MARKET__: { progress(): unknown; player(...a: unknown[]): Promise<unknown> } }).__MARKET__;
-    await vi.waitFor(() => expect(bridge.progress()).toMatchObject({ found: 3, done: true }));
-  });
-
-  it("runs one scan at a time", async () => {
-    open("/board?league=42&team=Team+3");
-    const worker = stubWorker((req) =>
-      req.type === "report"
-        ? { type: "report", report: { league_id: "42", roster_id: 3, summary: { benchmark }, board_data: { league: "Synthetic" }, brief: "", notices: [] } }
-        : { type: "market-scanned", progress: { found: 3, target: 150, seasonsDone: 6, seasonsTotal: 6, phase: "trades" } },
-    );
-    startBoard(document, window, () => worker, sources);
-    await boardShown();
-    const bridge = (window as unknown as { __MARKET__: { scan(s: string, y: number): Promise<unknown> } }).__MARKET__;
-    const second = bridge.scan("all", 2);
-    expect(worker.posted.filter((r) => r.type === "market-scan")).toHaveLength(1);
-    await second;
-    expect(worker.posted.filter((r) => r.type === "market-scan").map((r) => (r as { scope: string }).scope)).toEqual(["format", "format", "all"]);
-  });
-
-  it("a failed background scan shows as failed, not as an error page", async () => {
-    open("/board?league=42&team=Team+3");
-    const worker = stubWorker((req) =>
-      req.type === "report"
-        ? { type: "report", report: { league_id: "42", roster_id: 3, summary: { benchmark }, board_data: { league: "Synthetic" }, brief: "", notices: [] } }
-        : { type: "error", message: "Sleeper is not responding" },
-    );
-    startBoard(document, window, () => worker, sources);
-    await boardShown();
-    const bridge = (window as unknown as { __MARKET__: { progress(): unknown } }).__MARKET__;
-    await vi.waitFor(() => expect(bridge.progress()).toMatchObject({ phase: "failed", done: true }));
-    expect(document.querySelector(".site-message")).toBeNull();
+    expect(worker.terminated).toBe(true);
+    const api = (window as unknown as { __MARKET__: { players(q: string): Promise<unknown> } }).__MARKET__;
+    expect(await api.players("bix")).toEqual([]);
+    expect(calls).toEqual(["/api/players?q=bix"]);
+    vi.unstubAllGlobals();
   });
 });

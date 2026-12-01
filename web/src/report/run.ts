@@ -45,7 +45,7 @@ const engineFailed = (message: string) => new ReportError("engine", `The report 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The store, with every failure answered as a miss or ignored: a cache must never fail a report. */
-export function forgiving(store: Store): Store {
+function forgiving(store: Store): Store {
   return {
     get: async <T>(key: string) => {
       try {
