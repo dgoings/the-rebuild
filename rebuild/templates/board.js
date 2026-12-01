@@ -382,10 +382,87 @@ function otherCard(t) {
     + `</div></article>`;
 }
 
-// Player market view (the hosted site only: it needs window.__MARKET__, the shared trade market's API).
+// Player market view (the hosted site only: it needs window.__MARKET__, the shared trade market's API). Who trades for
+// well above or below his DynastyProcess value across Sleeper leagues, and what one player fetches this week.
 const MARKET = window.__MARKET__ || null;
+const OWNER = Object.fromEntries(DATA.teams.flatMap(t => t.players.map(p => [String(p.id), t.rid])));
+const mst = () => { const m = sel.market || (sel.market = {}); if (m.scope !== "all") m.scope = "format"; return m; };
+let mlists = {key: null, data: null, err: null}, mone = {key: null, data: null, err: null};
+const pctSigned = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n) + "%";
+const gapOf = ratio => Math.round((ratio - 1) * 100);
+function marketLoad(slot, key, call) {
+  slot.key = key; slot.data = null; slot.err = null;
+  call().then(d => { if (slot.key !== key) return; slot.data = d; if (sel.view === "market") renderMarket(); },
+    e => { if (slot.key !== key) return; slot.err = (e && e.message) || String(e); if (sel.view === "market") renderMarket(); });
+}
 function renderMarket() {
-  document.getElementById("market").innerHTML = `<div class="hsec"><h2>Player market</h2></div>`;
+  const el = document.getElementById("market"), st = mst();
+  if (mlists.key !== st.scope) marketLoad(mlists, st.scope, () => MARKET.lists(st.scope));
+  const oneKey = st.pid ? JSON.stringify([st.pid, st.scope]) : null;
+  if (oneKey && mone.key !== oneKey) marketLoad(mone, oneKey, () => MARKET.player(st.pid, st.scope));
+  const where = st.scope === "all" ? "all leagues" : "same-format leagues";
+  const h = [];
+  const scopeBtn = (k, label) => `<button type="button" class="scope" data-mscope="${k}" aria-pressed="${st.scope === k}">${label}</button>`;
+  h.push(`<div class="hsec"><h2>Player market</h2>
+    <p class="hint">What players fetch in real trades across Sleeper leagues, against their DynastyProcess value. Each trade is priced at the values of its week, in that league's own format: what the side that got a player gave, over what it got. The last 2 years count, recent trades most. Overrated players fetch at least 15% more than their value (sell them if you have them); underrated ones fetch at least 15% less (buy them). A player needs 5 trades to make a list.</p>
+    <div class="scopes" role="group" aria-label="Which leagues">${scopeBtn("format", "Same-format leagues")}${scopeBtn("all", "All leagues")}</div>
+    <div class="ctl"><label>Player <input id="m-q" list="m-players" placeholder="What does a player fetch?" autocomplete="off"></label>
+    <datalist id="m-players">${histOptions()}</datalist></div>`);
+  if (oneKey) {
+    const r = mone.data;
+    if (mone.err) h.push(`<p class="hint">${esc(mone.err)}</p>`);
+    else if (!r) h.push(`<p class="hint">Looking up trades…</p>`);
+    else {
+      const title = r.n === 0 ? `No trades found for ${esc(r.name)}` : r.n < 5 ? `Only ${r.n} trade${r.n === 1 ? "" : "s"}: a rough read` : `${esc(r.name)} <small>${esc(r.pos)}</small>`;
+      const big = r.fetch == null ? "" : `<div class="mkt-num"><span>Fetches about <b>${fmt(r.fetch)}</b> this week</span><span>DynastyProcess ${fmt(r.dpNow)}</span><span class="${r.fetch > r.dpNow ? "good" : r.fetch < r.dpNow ? "bad" : "mid"}">${pctSigned(gapOf(r.ratio))}</span></div>`;
+      const sub = r.n ? `from ${r.n} trade${r.n === 1 ? "" : "s"} · ${where} · last 2 years · most weight on the last 4 months` : `in ${where}, last 2 years`;
+      h.push(`<div class="mkt-head"><h3>${title}</h3>${big}<p class="hint">${esc(sub)}</p>${st.scope !== "all" && r.n < 5 ? `<div class="mkt-btns"><button type="button" class="open" data-mscope="all">Try all leagues</button></div>` : ""}</div>`);
+    }
+  }
+  const L = mlists.data;
+  if (mlists.err) h.push(`<p class="hint">${esc(mlists.err)}</p>`);
+  else if (!L) h.push(`<p class="hint">Loading the market…</p>`);
+  else if (!L.overrated.length && !L.underrated.length) {
+    h.push(`<p class="hint">${st.scope === "all" ? "No player has enough trades to make a list yet." : "Not enough trades in leagues like yours yet to make a list."}</p>`
+      + (st.scope === "all" ? "" : `<div class="mkt-btns"><button type="button" class="open" data-empty-all>See all leagues</button></div>`));
+  } else {
+    const tag = (r, over) => {
+      const rid = OWNER[String(r.pid)];
+      if (rid === undefined) return "";
+      if (rid === ME) return over ? `<span class="tag mine">Yours: sell</span>` : `<span class="tag mine">Yours</span>`;
+      return over ? "" : `<span class="tag">${esc(T[rid].name)}</span>`;
+    };
+    const table = (rows, over) => {
+      const heads = ["Player", "DP now", "Fetches", "Gap", "Trades", over ? "Sell" : "Buy from"];
+      return `<div class="tw"><table class="ht"><thead><tr>${heads.map((x, k) => `<th${k === 0 || k === 5 ? ' class="l"' : ""}>${x}</th>`).join("")}</tr></thead><tbody>
+        ${rows.map(r => `<tr><td class="l"><b>${esc(r.name)}</b> <small>${esc(r.pos)}</small></td><td data-l="${heads[1]}">${fmt(r.dpNow)}</td><td data-l="${heads[2]}">${fmt(r.fetch)}</td>
+          <td data-l="${heads[3]}" class="${over ? "good" : "bad"}">${pctSigned(gapOf(r.ratio))}</td><td data-l="${heads[4]}">${r.n}</td><td data-l="${heads[5]}" class="l">${tag(r, over)}</td></tr>`).join("")
+        || `<tr><td class="l" colspan="6">None right now.</td></tr>`}
+        </tbody></table></div>`;
+    };
+    h.push(`<div class="mkt-list" data-list="over"><h3>Overrated <small>fetching more than their value</small></h3>${table(L.overrated, true)}</div>
+      <div class="mkt-list" data-list="under"><h3>Underrated <small>fetching less than their value</small></h3>${table(L.underrated, false)}</div>
+      <p class="hint">${L.asof ? `Lists as of ${esc(L.asof.slice(0, 10))}, ` : ""}from ${where}. Values today in your league's format.</p>`);
+  }
+  el.innerHTML = h.join("") + `</div>`;
+  el.querySelectorAll("[data-mscope]").forEach(b => b.onclick = () => { st.scope = b.dataset.mscope; save(); renderMarket(); });
+  const all = el.querySelector("[data-empty-all]");
+  if (all) all.onclick = () => { st.scope = "all"; save(); renderMarket(); };
+  const q = el.querySelector("#m-q");
+  q.oninput = () => {
+    const text = q.value.trim();
+    if (text.length < 2 || histPlayers().some(p => p.label === q.value)) return;
+    MARKET.players(text).then(rs => {
+      hfound = rs.map(r => ({id: String(r.pid), name: r.name, label: `${r.name} · ${r.pos}`}));
+      const dl = document.getElementById("m-players");
+      if (dl) dl.innerHTML = histOptions();
+    }, () => {});
+  };
+  q.onchange = () => {
+    const hit = histPlayers().find(p => p.label === q.value);
+    if (!hit) return;
+    st.pid = hit.id; save(); renderMarket();
+  };
 }
 
 function render() {

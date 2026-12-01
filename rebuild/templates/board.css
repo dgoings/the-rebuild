@@ -347,3 +347,10 @@ h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;letter-spacing:.0
 .pchip:focus-visible,.scope:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tcard.other{border-style:dashed}
 #history [data-more]{margin-top:12px}
+/* Player market: the Overrated and Underrated lists */
+#market .scopes{margin-top:10px}
+.mkt-list{margin-top:18px}
+.mkt-list h3{font:700 16px var(--display);text-transform:uppercase;margin-bottom:6px}
+.mkt-list h3 small{color:var(--muted);font:500 12px var(--body);text-transform:none;margin-left:6px}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 8px;font-size:12px;white-space:nowrap}
+.tag.mine{border-color:var(--accent);color:var(--accent)}
